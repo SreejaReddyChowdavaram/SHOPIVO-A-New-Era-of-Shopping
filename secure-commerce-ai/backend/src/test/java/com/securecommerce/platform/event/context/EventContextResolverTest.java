@@ -55,10 +55,10 @@ class EventContextResolverTest {
     @DisplayName("Trusted proxy extracts single public IPv4 without spoofing")
     void trustedProxy_SinglePublicIpv4() {
         resolver.setTrustedProxyEnabled(true);
-        when(request.getHeader("X-Forwarded-For")).thenReturn("103.21.244.2");
+        when(request.getHeader("X-Forwarded-For")).thenReturn("203.0.113.50");
 
         EventContext context = resolver.resolveContext();
-        assertThat(context.ipAddress()).isEqualTo("103.21.244.2");
+        assertThat(context.ipAddress()).isEqualTo("203.0.113.50");
     }
 
     @Test
@@ -110,6 +110,42 @@ class EventContextResolverTest {
 
         EventContext context = resolver.resolveContext();
         assertThat(context.ipAddress()).isEqualTo("192.168.1.5");
+    }
+
+    @Test
+    @DisplayName("Behind Cloudflare the visitor is recorded, not the shared edge address")
+    void cloudflarePeer_UsesTheAddressCloudflareAppended() {
+        when(request.getRemoteAddr()).thenReturn("172.68.10.20");
+        when(request.getHeader("X-Forwarded-For")).thenReturn("106.51.72.100");
+
+        assertThat(resolver.resolveContext().ipAddress()).isEqualTo("106.51.72.100");
+    }
+
+    @Test
+    @DisplayName("Behind Cloudflare a client-supplied header entry is not believed")
+    void cloudflarePeer_IgnoresSpoofedEntry() {
+        when(request.getRemoteAddr()).thenReturn("172.68.10.20");
+        when(request.getHeader("X-Forwarded-For")).thenReturn("8.8.8.8, 106.51.72.100");
+
+        assertThat(resolver.resolveContext().ipAddress()).isEqualTo("106.51.72.100");
+    }
+
+    @Test
+    @DisplayName("A direct visitor cannot choose their own address")
+    void directPeer_IgnoresForwardedHeader() {
+        when(request.getRemoteAddr()).thenReturn("106.51.72.100");
+        when(request.getHeader("X-Forwarded-For")).thenReturn("8.8.8.8");
+
+        assertThat(resolver.resolveContext().ipAddress()).isEqualTo("106.51.72.100");
+    }
+
+    @Test
+    @DisplayName("Trusted proxy skips Cloudflare edges in the chain")
+    void trustedProxy_SkipsCloudflareEdge() {
+        resolver.setTrustedProxyEnabled(true);
+        when(request.getHeader("X-Forwarded-For")).thenReturn("2401:4900::1, 162.158.4.5, 10.0.1.5");
+
+        assertThat(resolver.resolveContext().ipAddress()).isEqualTo("2401:4900::1");
     }
 
     @Test

@@ -11,6 +11,7 @@ import com.securecommerce.platform.order.entity.OrderStatus;
 import com.securecommerce.platform.order.repository.OrderRepository;
 import com.securecommerce.platform.payment.entity.PaymentStatus;
 import com.securecommerce.platform.payment.repository.PaymentRepository;
+import com.securecommerce.platform.security.util.ClientAddress;
 import com.securecommerce.platform.user.entity.User;
 import com.securecommerce.platform.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -27,7 +28,6 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * FraudFeatureExtractor — Extracts multi-dimensional signals across customer history,
@@ -180,7 +180,7 @@ public class FraudFeatureExtractor {
                 String ip = evt.getIpAddress().trim();
                 uniqueIps.add(ip);
                 if (evt.getLoginTimestamp() != null && evt.getLoginTimestamp().isAfter(twoHoursAgo)) {
-                    if (isPublicAddress(ip)) {
+                    if (ClientAddress.identifiesVisitor(ip)) {
                         uniqueIps2h.add(ip);
                     }
                 }
@@ -288,7 +288,8 @@ public class FraudFeatureExtractor {
         if (!recentLogins.isEmpty()) {
             UserLoginEvent latestLogin = recentLogins.get(0);
             String latestIp = latestLogin.getIpAddress();
-            if (latestIp != null && !latestIp.isBlank() && isPublicAddress(latestIp.trim())) {
+            // A proxy address links no accounts, so it is never fraud evidence.
+            if (latestIp != null && ClientAddress.identifiesVisitor(latestIp.trim())) {
                 try {
                     List<String> ipEmails = userLoginEventRepository.findRecentDistinctEmailsByIpSince(latestIp.trim(), sevenDaysAgo);
                     sharedIpAccountsCount = ipEmails.size();
@@ -391,20 +392,6 @@ public class FraudFeatureExtractor {
                 sellerPaymentFailuresLast24Hours,
                 buyerSellerSharedIp
         );
-    }
-
-    private static final Pattern INTERNAL_ADDRESS = Pattern.compile(
-            "localhost|::1|0:0:0:0:0:0:0:1|f[cd][0-9a-f]{2}:.*|fe[89ab][0-9a-f]:.*"
-                    + "|(127|10)\\..*|192\\.168\\..*|169\\.254\\..*|172\\.(1[6-9]|2\\d|3[01])\\..*"
-                    + "|100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\..*",
-            Pattern.CASE_INSENSITIVE);
-
-    /**
-     * Behind a hosting proxy whose forwarded headers are not trusted, every login carries the proxy's
-     * internal address. Such an address links no accounts, so it is never fraud evidence.
-     */
-    private static boolean isPublicAddress(String ip) {
-        return !INTERNAL_ADDRESS.matcher(ip).matches();
     }
 
     private boolean isRecentlyCreatedUser(String email, Instant cutoff) {

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securecommerce.platform.common.ApiResponse;
 import com.securecommerce.platform.security.service.RateLimiterService;
 import com.securecommerce.platform.security.service.RateLimiterService.RateLimitResult;
+import com.securecommerce.platform.security.util.ClientAddress;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -13,7 +14,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
-import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.util.UrlPathHelper;
 
@@ -26,8 +26,8 @@ import java.util.Map;
  * Runs before authentication processing. Only POST /api/auth/login and POST /api/auth/register
  * are evaluated. All other endpoints pass through immediately.
  *
- * Untrusted forwarded headers (X-Forwarded-For) are ignored by default to prevent spoofing,
- * unless trusted proxy support is explicitly enabled via configuration.
+ * Forwarded headers (X-Forwarded-For) are ignored to prevent spoofing, unless the request arrives from
+ * Cloudflare or trusted proxy support is enabled via configuration. See {@link ClientAddress}.
  */
 @Slf4j
 @Component
@@ -95,7 +95,12 @@ public class RateLimitingFilter extends OncePerRequestFilter {
      * on that address would lock everybody out at once, so the per-account limits apply alone.
      */
     private boolean isClientIpAttributable(HttpServletRequest request) {
-        return rateLimiterService.isTrustedProxyEnabled() || request.getHeader("X-Forwarded-For") == null;
+        if (rateLimiterService.isTrustedProxyEnabled()) {
+            return true;
+        }
+        return ClientAddress.isCloudflare(request.getRemoteAddr())
+                ? ClientAddress.identifiesVisitor(resolveClientIp(request))
+                : request.getHeader("X-Forwarded-For") == null;
     }
 
     private void handleRateLimitExceeded(
@@ -130,24 +135,8 @@ public class RateLimitingFilter extends OncePerRequestFilter {
         response.getWriter().flush();
     }
 
-    /**
-     * Resolves client IP safely. Avoids trusting spoofable headers unless trusted proxy mode is enabled.
-     */
+    /** The visitor's own address where the proxies in front reveal it. */
     public String resolveClientIp(HttpServletRequest request) {
-        if (rateLimiterService.isTrustedProxyEnabled()) {
-            String xForwardedFor = request.getHeader("X-Forwarded-For");
-            if (StringUtils.hasText(xForwardedFor)) {
-                String clientIp = xForwardedFor.split(",")[0].trim();
-                if (clientIp.matches("^[0-9a-fA-F:.]+$")) {
-                    return clientIp;
-                }
-            }
-            String xRealIp = request.getHeader("X-Real-IP");
-            if (StringUtils.hasText(xRealIp) && xRealIp.trim().matches("^[0-9a-fA-F:.]+$")) {
-                return xRealIp.trim();
-            }
-        }
-        String remoteAddr = request.getRemoteAddr();
-        return (remoteAddr != null && !remoteAddr.isBlank()) ? remoteAddr : "unknown";
+        return ClientAddress.resolve(request, rateLimiterService.isTrustedProxyEnabled());
     }
 }

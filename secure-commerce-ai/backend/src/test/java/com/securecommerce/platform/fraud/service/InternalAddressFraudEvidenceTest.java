@@ -25,7 +25,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** Behind a hosting proxy every login can carry the proxy's internal address, which links nobody. */
+/** Behind a hosting proxy every login can carry the proxy's own address, which links nobody. */
 class InternalAddressFraudEvidenceTest {
 
     private final UserLoginEventRepository logins = mock(UserLoginEventRepository.class);
@@ -35,7 +35,8 @@ class InternalAddressFraudEvidenceTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"10.201.4.7", "172.16.0.9", "172.31.255.1", "192.168.1.20", "169.254.3.4",
-            "100.64.0.1", "127.0.0.1", "::1", "fd12:3456::1", "fe80::1"})
+            "100.64.0.1", "127.0.0.1", "::1", "fd12:3456::1", "fe80::1",
+            "172.68.10.20", "104.23.1.1", "2606:4700::1"})
     void internalAddressLinksNobody(String ip) {
         FraudFeatures f = featuresForLoginFrom(ip);
         assertThat(f.sharedIpAccountsCount()).isZero();
@@ -44,7 +45,7 @@ class InternalAddressFraudEvidenceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"49.37.10.5", "172.32.0.1", "100.128.0.1", "2401:4900::1"})
+    @ValueSource(strings = {"49.37.10.5", "172.32.0.1", "104.28.0.1", "100.128.0.1", "2401:4900::1"})
     void publicAddressStillLinksAccounts(String ip) {
         FraudFeatures f = featuresForLoginFrom(ip);
         assertThat(f.sharedIpAccountsCount()).isEqualTo(3);
