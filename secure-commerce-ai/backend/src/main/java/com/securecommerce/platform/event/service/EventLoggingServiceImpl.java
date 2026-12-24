@@ -11,8 +11,11 @@ import com.securecommerce.platform.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.HashMap;
@@ -37,13 +40,20 @@ public class EventLoggingServiceImpl implements EventLoggingService {
     private final UserEventRepository userEventRepository;
     private final EventContextResolver eventContextResolver;
     private final ObjectMapper objectMapper;
+    private final PlatformTransactionManager transactionManager;
+
+    private final java.util.concurrent.ExecutorService eventPersistExecutor =
+            java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
+                Thread t = new Thread(r, "event-log-writer");
+                t.setDaemon(true);
+                return t;
+            });
 
     private static final Pattern SENSITIVE_KEY_PATTERN = Pattern.compile(
             "(?i).*(password|secret|token|cvv|card|pan|otp|pin|authorization|credential).*"
     );
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public UserEvent logEvent(EventType eventType, Long userId, String referenceType, String referenceId, Map<String, Object> metadata) {
         EventContext context = eventContextResolver.resolveContext();
         String userEmail = extractEmailFromMetadata(metadata);
@@ -51,7 +61,6 @@ public class EventLoggingServiceImpl implements EventLoggingService {
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public UserEvent logEvent(EventType eventType, User user, String referenceType, String referenceId, Map<String, Object> metadata) {
         EventContext context = eventContextResolver.resolveContext();
         Long userId = user != null ? user.getId() : null;
@@ -60,19 +69,16 @@ public class EventLoggingServiceImpl implements EventLoggingService {
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public UserEvent logEvent(EventType eventType, Long userId, Map<String, Object> metadata) {
         return logEvent(eventType, userId, null, null, metadata);
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public UserEvent logEvent(EventType eventType, Map<String, Object> metadata) {
         return logEvent(eventType, (Long) null, null, null, metadata);
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public UserEvent logEventWithExplicitContext(
             EventType eventType,
             Long userId,
@@ -114,13 +120,33 @@ public class EventLoggingServiceImpl implements EventLoggingService {
                     .metadata(serializedMetadata)
                     .build();
 
-            UserEvent saved = userEventRepository.save(event);
-            log.debug("UserEvent recorded: id={}, type={}, userId={}, ref={}:{}",
-                    saved.getId(), eventType, userId, referenceType, referenceId);
-            return saved;
+            if (TransactionSynchronizationManager.isActualTransactionActive()
+                    && TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
+                // Read-only outer tx: run asynchronously in a separate read-write tx without holding 2 connections
+                eventPersistExecutor.execute(() -> saveEventInNewTransaction(event));
+                return event;
+            }
+            if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                // Reuse the outer read-write transaction's connection (REQUIRED) so we never deadlock HikariCP
+                return userEventRepository.save(event);
+            }
+            return saveEventInNewTransaction(event);
         } catch (Exception e) {
             log.error("Failed to persist user event [type={}, userId={}]: {}", eventType, userId, e.getMessage(), e);
             // Non-blocking: never crash calling flow because of an event log error
+            return null;
+        }
+    }
+
+    private UserEvent saveEventInNewTransaction(UserEvent event) {
+        try {
+            TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
+            txTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            txTemplate.setReadOnly(false);
+            return txTemplate.execute(status -> userEventRepository.save(event));
+        } catch (Exception e) {
+            log.error("Failed to persist user event [type={}, userId={}]: {}",
+                    event.getEventType(), event.getUserId(), e.getMessage(), e);
             return null;
         }
     }

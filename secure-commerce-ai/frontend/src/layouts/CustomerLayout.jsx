@@ -32,13 +32,14 @@ import {
 import { selectCurrentUser, logout } from '@/store/authSlice'
 import { selectCartItemCount, updateCartSummary } from '@/store/cartSlice'
 import { getCart } from '@/services/cartService'
-import { getCategories } from '@/services/productService'
+import { getCategories, getSearchSuggestions } from '@/services/productService'
 import { getUnreadCount } from '@/services/notificationService'
 import { ROUTES } from '@/constants/routes'
 import AccountSidebar from '@/components/customer/AccountSidebar'
 import CustomerAccountDrawer from '@/components/customer/CustomerAccountDrawer'
 import BrandLogo from '@/components/common/BrandLogo'
 import ThemeToggle from '@/components/common/ThemeToggle'
+import { resolveImageUrl } from '@/utils/imageUtils'
 
 const DEFAULT_CATEGORIES = [
   { id: 'all', name: 'All' },
@@ -135,8 +136,25 @@ const CustomerLayout = () => {
   // Search & Suggestions State
   const [isSearchFocused, setIsSearchFocused] = useState(false)
   const [recentSearches, setRecentSearches] = useState([])
+  const [apiSuggestions, setApiSuggestions] = useState({ querySuggestions: [], matchingCategories: [], productPreviews: [] })
   const [highlightedIndex, setHighlightedIndex] = useState(-1)
   const searchInputRef = useRef(null)
+
+  // ── Debounced Search Autocomplete Suggestions ──
+  useEffect(() => {
+    if (!searchValue || searchValue.trim().length < 2) {
+      setApiSuggestions({ querySuggestions: [], matchingCategories: [], productPreviews: [] })
+      return
+    }
+    const timer = setTimeout(() => {
+      getSearchSuggestions(searchValue.trim(), 5)
+        .then((data) => {
+          if (data) setApiSuggestions(data)
+        })
+        .catch(() => {})
+    }, 200)
+    return () => clearTimeout(timer)
+  }, [searchValue])
 
   // ── Sync Cart Summary on Mount ──
   useEffect(() => {
@@ -160,14 +178,26 @@ const CustomerLayout = () => {
       .catch(() => {})
   }, [])
 
-  // ── Sync Notifications Count ──
+  // ── Sync Notifications Count (Unread only) ──
   useEffect(() => {
-    if (user) {
-      getUnreadCount()
-        .then((count) => setUnreadNotifications(typeof count === 'number' ? count : 0))
-        .catch(() => setUnreadNotifications(0))
+    const fetchUnread = () => {
+      if (user) {
+        getUnreadCount()
+          .then((count) => setUnreadNotifications(typeof count === 'number' ? count : (count?.count ?? 0)))
+          .catch(() => setUnreadNotifications(0))
+      }
     }
-  }, [user])
+
+    fetchUnread()
+
+    window.addEventListener('shopivo:notifications-updated', fetchUnread)
+    const interval = setInterval(fetchUnread, 30000)
+
+    return () => {
+      window.removeEventListener('shopivo:notifications-updated', fetchUnread)
+      clearInterval(interval)
+    }
+  }, [user, location.pathname])
 
   // ── Keyboard Accessibility: Close Suggestions on Escape ──
   useEffect(() => {
@@ -303,13 +333,19 @@ const CustomerLayout = () => {
   const renderSearchDropdown = () => {
     if (!isSearchFocused) return null
 
-    const hasMatchingCategories = matchingCategories.length > 0
+    const hasProductPreviews = apiSuggestions.productPreviews && apiSuggestions.productPreviews.length > 0
+    const hasQuerySuggestions = apiSuggestions.querySuggestions && apiSuggestions.querySuggestions.length > 0
+    const hasMatchingCategories = (apiSuggestions.matchingCategories && apiSuggestions.matchingCategories.length > 0) || matchingCategories.length > 0
     const hasRecentSearches = searchValue.trim().length === 0 && recentSearches.length > 0
     const hasQuery = searchValue.trim().length > 0
 
-    if (!hasMatchingCategories && !hasRecentSearches && !hasQuery) {
+    if (!hasProductPreviews && !hasQuerySuggestions && !hasMatchingCategories && !hasRecentSearches && !hasQuery) {
       return null
     }
+
+    const effectiveCategories = (apiSuggestions.matchingCategories && apiSuggestions.matchingCategories.length > 0)
+      ? apiSuggestions.matchingCategories
+      : matchingCategories
 
     return (
       <>
@@ -336,10 +372,113 @@ const CustomerLayout = () => {
             borderRadius: 'var(--radius-md)',
             boxShadow: 'var(--shadow-lg)',
             zIndex: 150,
-            maxHeight: 'min(360px, 60vh)',
+            maxHeight: 'min(420px, 70vh)',
             overflowY: 'auto',
           }}
         >
+          {/* 1. Product Previews (Rich Quick Results) */}
+          {hasProductPreviews && (
+            <div style={{ padding: '0.4rem 0', borderBottom: '1px solid var(--color-border-subtle)' }}>
+              <div
+                style={{
+                  padding: '0.35rem 0.95rem',
+                  fontSize: '0.6875rem',
+                  fontWeight: '700',
+                  color: 'var(--color-text-muted)',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.06em',
+                }}
+              >
+                Products
+              </div>
+              {apiSuggestions.productPreviews.map((prod) => (
+                <div
+                  key={prod.id}
+                  onMouseDown={(e) => {
+                    e.preventDefault()
+                    setIsSearchFocused(false)
+                    navigate(`/customer/products/${prod.id}`)
+                  }}
+                  style={{
+                    padding: '0.45rem 0.95rem',
+                    fontSize: '0.8125rem',
+                    color: 'var(--color-text-primary)',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.75rem',
+                    transition: 'background-color 0.15s ease',
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--color-surface-raised)' }}
+                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent' }}
+                >
+                  <img
+                    src={resolveImageUrl(prod.imageUrl)}
+                    alt={prod.name}
+                    style={{
+                      width: '32px',
+                      height: '32px',
+                      objectFit: 'cover',
+                      borderRadius: 'var(--radius-xs)',
+                      backgroundColor: 'var(--color-surface-raised)',
+                    }}
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: '600', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {prod.name}
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: 'var(--color-text-muted)' }}>
+                      {prod.categoryName || 'Product'} • ₹{Number(prod.price).toLocaleString('en-IN')}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* 2. Suggested Queries */}
+          {hasQuerySuggestions && (
+            <div style={{ padding: '0.4rem 0', borderBottom: '1px solid var(--color-border-subtle)' }}>
+              <div
+                style={{
+                  padding: '0.35rem 0.95rem',
+                  fontSize: '0.6875rem',
+                  fontWeight: '700',
+                  color: 'var(--color-text-muted)',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.06em',
+                }}
+              >
+                Search Suggestions
+              </div>
+              {apiSuggestions.querySuggestions.map((sug) => (
+                <div
+                  key={sug}
+                  onMouseDown={(e) => {
+                    e.preventDefault()
+                    setSearchValue(sug)
+                    handleSearchSubmit(null, sug)
+                  }}
+                  style={{
+                    padding: '0.5rem 0.95rem',
+                    fontSize: '0.8125rem',
+                    color: 'var(--color-text-primary)',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.55rem',
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--color-surface-raised)' }}
+                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent' }}
+                >
+                  <Search size={13} color="var(--color-text-muted)" />
+                  <span>{sug}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* 3. Matching Categories */}
           {hasMatchingCategories && (
             <div style={{ padding: '0.4rem 0', borderBottom: '1px solid var(--color-border-subtle)' }}>
               <div
@@ -354,34 +493,31 @@ const CustomerLayout = () => {
               >
                 Suggested Categories
               </div>
-              {matchingCategories.map((cat, idx) => {
-                const isHighlighted = highlightedIndex === idx
-                return (
-                  <div
-                    key={cat.id}
-                    onMouseDown={(e) => {
-                      e.preventDefault()
-                      handleSearchSubmit(null, searchValue, cat.id)
-                    }}
-                    style={{
-                      padding: '0.55rem 0.95rem',
-                      fontSize: '0.8125rem',
-                      color: 'var(--color-text-primary)',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.55rem',
-                      backgroundColor: isHighlighted ? 'var(--color-surface-raised)' : 'transparent',
-                    }}
-                    onMouseEnter={() => setHighlightedIndex(idx)}
-                  >
-                    <Tag size={13} color="var(--color-primary)" />
-                    <span>
-                      In <strong>{cat.name}</strong>
-                    </span>
-                  </div>
-                )
-              })}
+              {effectiveCategories.slice(0, 3).map((cat) => (
+                <div
+                  key={cat.id}
+                  onMouseDown={(e) => {
+                    e.preventDefault()
+                    handleSearchSubmit(null, searchValue, cat.id)
+                  }}
+                  style={{
+                    padding: '0.55rem 0.95rem',
+                    fontSize: '0.8125rem',
+                    color: 'var(--color-text-primary)',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.55rem',
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--color-surface-raised)' }}
+                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent' }}
+                >
+                  <Tag size={13} color="var(--color-primary)" />
+                  <span>
+                    In <strong>{cat.name}</strong>
+                  </span>
+                </div>
+              ))}
             </div>
           )}
 
@@ -421,54 +557,51 @@ const CustomerLayout = () => {
                 </button>
               </div>
 
-              {recentSearches.map((item, idx) => {
-                const isHighlighted = highlightedIndex === idx
-                return (
-                  <div
-                    key={item}
+              {recentSearches.map((item) => (
+                <div
+                  key={item}
+                  onMouseDown={(e) => {
+                    e.preventDefault()
+                    setSearchValue(item)
+                    handleSearchSubmit(null, item)
+                  }}
+                  style={{
+                    padding: '0.55rem 0.95rem',
+                    fontSize: '0.8125rem',
+                    color: 'var(--color-text-primary)',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--color-surface-raised)' }}
+                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent' }}
+                >
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                    <History size={13} color="var(--color-text-muted)" />
+                    <span>{item}</span>
+                  </span>
+                  <button
+                    type="button"
                     onMouseDown={(e) => {
                       e.preventDefault()
-                      setSearchValue(item)
-                      handleSearchSubmit(null, item)
+                      removeRecentSearch(e, item)
                     }}
                     style={{
-                      padding: '0.55rem 0.95rem',
-                      fontSize: '0.8125rem',
-                      color: 'var(--color-text-primary)',
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--color-text-muted)',
                       cursor: 'pointer',
+                      padding: '2px',
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'space-between',
-                      backgroundColor: isHighlighted ? 'var(--color-surface-raised)' : 'transparent',
                     }}
-                    onMouseEnter={() => setHighlightedIndex(idx)}
+                    title="Remove from history"
                   >
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
-                      <History size={13} color="var(--color-text-muted)" />
-                      <span>{item}</span>
-                    </span>
-                    <button
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault()
-                        removeRecentSearch(e, item)
-                      }}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        color: 'var(--color-text-muted)',
-                        cursor: 'pointer',
-                        padding: '2px',
-                        display: 'flex',
-                        alignItems: 'center',
-                      }}
-                      title="Remove from history"
-                    >
-                      <X size={13} />
-                    </button>
-                  </div>
-                )
-              })}
+                    <X size={13} />
+                  </button>
+                </div>
+              ))}
             </div>
           )}
 
@@ -488,7 +621,7 @@ const CustomerLayout = () => {
                 gap: '0.55rem',
                 fontWeight: '600',
                 backgroundColor: 'var(--color-surface-raised)',
-                borderTop: hasMatchingCategories ? '1px solid var(--color-border-subtle)' : 'none',
+                borderTop: '1px solid var(--color-border-subtle)',
               }}
             >
               <Search size={14} />
@@ -789,7 +922,6 @@ const CustomerLayout = () => {
       <div className={`customer-app-shell ${isSidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
         <AccountSidebar
           isCollapsed={isSidebarCollapsed}
-          unreadNotifications={unreadNotifications}
         />
 
         <div className="customer-main-content">

@@ -178,4 +178,37 @@ public interface OrderItemRepository extends JpaRepository<OrderItem, Long> {
            "WHERE oi.seller.id = :sellerId " +
            "ORDER BY o.createdAt DESC")
     List<OrderItem> findRecentOrderItemsForSeller(@Param("sellerId") Long sellerId, Pageable pageable);
+
+    @Query("SELECT oi.product.id, SUM(oi.quantity) " +
+           "FROM OrderItem oi " +
+           "WHERE oi.order.status <> com.securecommerce.platform.order.entity.OrderStatus.CANCELLED " +
+           "GROUP BY oi.product.id " +
+           "ORDER BY SUM(oi.quantity) DESC")
+    List<Object[]> findTopSellingProductIds(Pageable pageable);
+
+    @Query("SELECT oi.product.id, COUNT(oi) " +
+           "FROM OrderItem oi " +
+           "WHERE oi.order.id IN (" +
+           "    SELECT oi2.order.id FROM OrderItem oi2 WHERE oi2.product.id IN :productIds" +
+           ") " +
+           "AND oi.product.id NOT IN :productIds " +
+           "AND oi.order.status <> com.securecommerce.platform.order.entity.OrderStatus.CANCELLED " +
+           "GROUP BY oi.product.id " +
+           "ORDER BY COUNT(oi) DESC")
+    List<Object[]> findCoOrderedProductIds(@Param("productIds") List<Long> productIds, Pageable pageable);
+
+    @Query("SELECT DISTINCT oi.product.id " +
+           "FROM OrderItem oi " +
+           "WHERE oi.order.customer.id = :customerId " +
+           "AND oi.order.status <> com.securecommerce.platform.order.entity.OrderStatus.CANCELLED")
+    List<Long> findPurchasedProductIdsByCustomerId(@Param("customerId") Long customerId);
+
+    @Query("SELECT oi.product.category.id, COUNT(oi) " +
+           "FROM OrderItem oi " +
+           "WHERE oi.order.customer.id = :customerId " +
+           "AND oi.order.status <> com.securecommerce.platform.order.entity.OrderStatus.CANCELLED " +
+           "AND oi.product.category IS NOT NULL " +
+           "GROUP BY oi.product.category.id " +
+           "ORDER BY COUNT(oi) DESC")
+    List<Object[]> findPurchasedCategoryCountsByCustomerId(@Param("customerId") Long customerId);
 }

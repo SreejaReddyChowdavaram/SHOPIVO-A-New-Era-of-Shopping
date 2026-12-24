@@ -120,6 +120,16 @@ const authService = {
   },
 
   /**
+   * Check backend health status (useful for waking up cloud services from standby).
+   *
+   * @returns {Promise<Object>} Actuator health status
+   */
+  checkHealth: async () => {
+    const response = await api.get('/actuator/health')
+    return response.data
+  },
+
+  /**
    * Log out.
    * Sends LOGOUT event to the backend for audit & session analytics,
    * then removes the JWT from localStorage.

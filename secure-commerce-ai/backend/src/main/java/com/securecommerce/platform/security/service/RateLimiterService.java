@@ -39,6 +39,21 @@ public class RateLimiterService {
 
     private final ConcurrentMap<String, RequestBucket> loginBuckets = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, RequestBucket> registerBuckets = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, RequestBucket> researchBuckets = new ConcurrentHashMap<>();
+
+    @Value("${app.rate-limit.research.max-ops:30}")
+    private int maxResearchOps = 30;
+
+    @Value("${app.rate-limit.research.window-seconds:60}")
+    private long researchWindowSeconds = 60;
+
+    private final ConcurrentMap<String, RequestBucket> passwordResetBuckets = new ConcurrentHashMap<>();
+
+    @Value("${app.rate-limit.auth.max-password-reset-attempts:30}")
+    private int maxPasswordResetAttempts = 30;
+
+    @Value("${app.rate-limit.auth.password-reset-window-seconds:600}")
+    private long passwordResetWindowSeconds = 600;
 
     public RateLimiterService(
             @Value("${app.rate-limit.auth.enabled:true}") boolean enabled,
@@ -75,6 +90,24 @@ public class RateLimiterService {
         return checkLimit(registerBuckets, clientIp, maxRegisterAttempts, registerWindowSeconds);
     }
 
+    /**
+     * Checks if a client IP can call a forgot-password endpoint. Has its own buckets: exhausting them
+     * never blocks login or registration.
+     */
+    public RateLimitResult checkPasswordResetLimit(String clientIp) {
+        if (!enabled) {
+            return RateLimitResult.allowed();
+        }
+        return checkLimit(passwordResetBuckets, clientIp, maxPasswordResetAttempts, passwordResetWindowSeconds);
+    }
+
+    public RateLimitResult checkResearchOpLimit(String actorKey) {
+        if (!enabled) {
+            return RateLimitResult.allowed();
+        }
+        return checkLimit(researchBuckets, actorKey, maxResearchOps, researchWindowSeconds);
+    }
+
     private RateLimitResult checkLimit(
             ConcurrentMap<String, RequestBucket> buckets,
             String clientIp,
@@ -107,6 +140,8 @@ public class RateLimiterService {
         int registerBefore = registerBuckets.size();
         loginBuckets.entrySet().removeIf(entry -> entry.getValue().getLastActivityTime() < loginCutoff);
         registerBuckets.entrySet().removeIf(entry -> entry.getValue().getLastActivityTime() < registerCutoff);
+        researchBuckets.entrySet().removeIf(entry -> entry.getValue().getLastActivityTime() < (now - researchWindowSeconds * 2000L));
+        passwordResetBuckets.entrySet().removeIf(entry -> entry.getValue().getLastActivityTime() < (now - passwordResetWindowSeconds * 2000L));
         log.info("RateLimiter cleanup executed. Active login buckets: {}, register buckets: {}",
                 loginBuckets.size(), registerBuckets.size());
     }
@@ -117,6 +152,8 @@ public class RateLimiterService {
     public void resetAll() {
         loginBuckets.clear();
         registerBuckets.clear();
+        researchBuckets.clear();
+        passwordResetBuckets.clear();
     }
 
     /**

@@ -6,6 +6,9 @@ import com.securecommerce.platform.product.dto.ProductResponse;
 import com.securecommerce.platform.product.dto.StockUpdateRequest;
 import com.securecommerce.platform.product.entity.Product;
 import com.securecommerce.platform.product.service.ProductService;
+import com.securecommerce.platform.search.dto.ProductSearchCriteria;
+import com.securecommerce.platform.search.dto.SearchSuggestionResponse;
+import com.securecommerce.platform.search.service.ProductSearchService;
 import com.securecommerce.platform.user.entity.User;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +22,7 @@ import org.springframework.web.bind.annotation.*;
 import com.securecommerce.platform.event.entity.EventType;
 import com.securecommerce.platform.event.service.EventLoggingService;
 
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,7 +31,8 @@ import java.util.Map;
  * ProductController — REST endpoints for product operations.
  *
  * PUBLIC (no auth):
- *   GET /api/products            — browse approved products
+ *   GET /api/products            — browse approved products with advanced search & filters
+ *   GET /api/products/search/suggestions — search suggestions & autocomplete
  *   GET /api/products/{id}       — single product detail
  *
  * SELLER only:
@@ -46,37 +51,50 @@ import java.util.Map;
 public class ProductController {
 
     private final ProductService productService;
+    private final ProductSearchService productSearchService;
     private final EventLoggingService eventLoggingService;
 
-    // ─── PUBLIC: Customer Browse ──────────────────────────────
+    // ─── PUBLIC: Customer Browse & Search ─────────────────────
 
-    @GetMapping("/products")
+    @GetMapping({"/products", "/products/search"})
     public ResponseEntity<ApiResponse<Page<ProductResponse>>> getProducts(
             @RequestParam(defaultValue = "0")  int page,
             @RequestParam(defaultValue = "12") int size,
             @RequestParam(required = false) Long categoryId,
             @RequestParam(required = false) String search,
+            @RequestParam(required = false) BigDecimal minPrice,
+            @RequestParam(required = false) BigDecimal maxPrice,
+            @RequestParam(required = false) Double minRating,
+            @RequestParam(required = false) Boolean inStock,
+            @RequestParam(required = false, defaultValue = "relevance") String sortBy,
             @AuthenticationPrincipal User currentUser) {
 
-        Page<ProductResponse> products = productService.getApprovedProducts(page, size, categoryId, search);
+        ProductSearchCriteria criteria = ProductSearchCriteria.of(
+                search, categoryId, minPrice, maxPrice, minRating, inStock, sortBy, page, size
+        );
 
-        if ((search != null && !search.isBlank()) || categoryId != null) {
-            Map<String, Object> meta = new HashMap<>();
-            if (search != null && !search.isBlank()) meta.put("query", search.trim());
-            if (categoryId != null) meta.put("categoryId", categoryId);
-            meta.put("page", page);
-            meta.put("totalResults", products.getTotalElements());
-
-            eventLoggingService.logEvent(
-                    EventType.PRODUCT_SEARCH,
-                    currentUser != null ? currentUser.getId() : null,
-                    "SEARCH",
-                    null,
-                    meta
-            );
-        }
-
+        Page<ProductResponse> products = productSearchService.searchProducts(criteria, currentUser);
         return ResponseEntity.ok(ApiResponse.success("Products retrieved", products));
+    }
+
+    /**
+     * Backwards-compatible 5-argument overload for existing tests and internal callers.
+     */
+    public ResponseEntity<ApiResponse<Page<ProductResponse>>> getProducts(
+            int page,
+            int size,
+            Long categoryId,
+            String search,
+            User currentUser) {
+        return getProducts(page, size, categoryId, search, null, null, null, null, "relevance", currentUser);
+    }
+
+    @GetMapping("/products/search/suggestions")
+    public ResponseEntity<ApiResponse<SearchSuggestionResponse>> getSearchSuggestions(
+            @RequestParam String q,
+            @RequestParam(defaultValue = "6") int limit) {
+        SearchSuggestionResponse suggestions = productSearchService.getSearchSuggestions(q, limit);
+        return ResponseEntity.ok(ApiResponse.success("Search suggestions retrieved", suggestions));
     }
 
     @GetMapping("/products/{id}")

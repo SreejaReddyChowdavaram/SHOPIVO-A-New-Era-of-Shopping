@@ -128,6 +128,33 @@ const ProductCard = ({
           </span>
         ) : null}
 
+        {/* Explainable Recommendation Reason Pill */}
+        {product.reason && (
+          <span
+            style={{
+              position: 'absolute',
+              bottom: '8px',
+              left: '8px',
+              maxWidth: 'calc(100% - 16px)',
+              backgroundColor: 'var(--color-surface)',
+              color: 'var(--color-primary)',
+              border: '1px solid var(--color-border)',
+              fontSize: '0.625rem',
+              fontWeight: '700',
+              padding: '0.15rem 0.45rem',
+              borderRadius: 'var(--radius-xs)',
+              zIndex: 2,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              boxShadow: 'var(--shadow-xs)',
+            }}
+            title={product.reason}
+          >
+            ✦ {product.reason}
+          </span>
+        )}
+
         {/* Wishlist Heart Icon */}
         {onWishlistToggle && (
           <button
@@ -196,14 +223,14 @@ const ProductCard = ({
         </div>
 
         {/* Price Row */}
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.25rem' }}>
-          <span style={{ fontSize: '1.15rem', fontWeight: '800', color: 'var(--color-text-primary)' }}>
+        <div className="tabular-nums" style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.25rem' }}>
+          <span className="product-price tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', fontSize: '1.15rem', fontWeight: '600', color: 'var(--color-text-primary)' }}>
             {formatPrice(product.price)}
           </span>
-          <span style={{ fontSize: '0.775rem', color: 'var(--color-text-secondary)', textDecoration: 'line-through' }}>
+          <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', fontSize: '0.775rem', color: 'var(--color-text-secondary)', textDecoration: 'line-through' }}>
             {formatPrice(mrpPrice)}
           </span>
-          <span style={{ fontSize: '0.775rem', color: 'var(--color-discount)', fontWeight: '700' }}>
+          <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', fontSize: '0.775rem', color: 'var(--color-discount)', fontWeight: '600' }}>
             {discountPercent}% off
           </span>
         </div>

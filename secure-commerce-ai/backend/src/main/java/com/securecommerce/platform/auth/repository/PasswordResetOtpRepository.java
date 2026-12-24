@@ -28,6 +28,11 @@ public interface PasswordResetOtpRepository extends JpaRepository<PasswordResetO
     Optional<PasswordResetOtp> findByResetTokenAndConsumedAtIsNull(String resetToken);
 
     /**
+     * Count challenges issued to an account since a point in time, whatever became of them.
+     */
+    long countByUserIdAndPurposeAndCreatedAtAfter(Long userId, String purpose, Instant after);
+
+    /**
      * Invalidate any previous unconsumed OTPs for a user and purpose.
      */
     @Modifying

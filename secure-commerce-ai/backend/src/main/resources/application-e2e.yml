@@ -1,0 +1,61 @@
+# application-e2e.yml
+#
+# PURPOSE:
+#   Dedicated isolated PostgreSQL configuration for Sprint 27 Real Browser-to-Backend E2E tests.
+#   Strictly guarded by E2eDatabaseIsolationGuard — fails closed if pointed at
+#   'securecommerce', port 5432, production hosts, or non-localhost databases.
+
+spring:
+  datasource:
+    url: ${E2E_DB_URL:jdbc:postgresql://127.0.0.1:55432/shopivo_e2e_test}
+    username: ${E2E_DB_USERNAME:shopivo_e2e}
+    password: ${E2E_DB_PASSWORD:shopivo_e2e_pass}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+    open-in-view: false
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    table: flyway_schema_history
+    baseline-on-migrate: false
+
+server:
+  port: ${E2E_BACKEND_PORT:8085}
+  address: 127.0.0.1
+  servlet:
+    context-path: /api
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:Sprint27E2ELocalOnlyTestSecretKeyMinimum256BitsForHmacSha256Signing}
+  cors:
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://127.0.0.1:5173,http://localhost:5173}
+  razorpay:
+    mode: TEST
+    live-enabled: false
+  rate-limit:
+    auth:
+      enabled: true
+      max-login-attempts: 100
+      login-window-seconds: 60
+      max-register-attempts: 100
+      register-window-seconds: 60
+
+fraud:
+  ml:
+    inference:
+      enabled: false
+      shadow-enabled: false
+
+logging:
+  level:
+    com.securecommerce: INFO
+    org.springframework.security: WARN

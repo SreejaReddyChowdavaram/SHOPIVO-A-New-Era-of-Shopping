@@ -80,6 +80,11 @@ export const ROUTES = {
   ADMIN_ANALYTICS: '/admin/analytics',
   ADMIN_NOTIFICATIONS: '/admin/notifications',
   ADMIN_LOGIN_HISTORY: '/admin/login-history',
+  ADMIN_FRAUD_ALERTS: '/admin/fraud-alerts',
+  ADMIN_FRAUD_INVESTIGATION: '/admin/fraud-investigation',
+  ADMIN_TRUST_SCORES: '/admin/trust-scores',
+  ADMIN_FRAUD_INTELLIGENCE: '/admin/fraud-intelligence',
+  ADMIN_FRAUD_NETWORK: '/admin/fraud-network',
 }
 
 // Role constants — must match backend role names exactly

@@ -24,8 +24,12 @@ import {
   ExternalLink,
   ChevronLeft,
   ChevronRight,
+  History,
+  X,
+  Clock,
 } from 'lucide-react'
 import { getAdminProducts } from '@/services/productService'
+import { getAdminInventoryHistory } from '@/services/inventoryService'
 
 const STOCK_FILTERS = [
   { id: 'ALL', label: 'All Catalog Items' },
@@ -49,6 +53,24 @@ const Inventory = () => {
   // Pagination
   const [page, setPage] = useState(0)
   const pageSize = 10
+
+  // Audit History Modal State
+  const [historyModalOpen, setHistoryModalOpen] = useState(false)
+  const [historyEvents, setHistoryEvents] = useState([])
+  const [historyLoading, setHistoryLoading] = useState(false)
+
+  const openHistoryModal = async () => {
+    setHistoryModalOpen(true)
+    setHistoryLoading(true)
+    try {
+      const res = await getAdminInventoryHistory({ page: 0, size: 50 })
+      setHistoryEvents(res?.content || [])
+    } catch (err) {
+      alert('Failed to load platform inventory audit history')
+    } finally {
+      setHistoryLoading(false)
+    }
+  }
 
   const fetchInventory = async () => {
     try {
@@ -135,7 +157,15 @@ const Inventory = () => {
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <button
+            className="btn btn-secondary"
+            onClick={openHistoryModal}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}
+          >
+            <History size={16} />
+            Platform Audit Trail
+          </button>
           <button
             className="btn btn-secondary"
             onClick={fetchInventory}
@@ -549,6 +579,119 @@ const Inventory = () => {
           </div>
         )}
       </div>
+
+      {/* Movement History / Audit Trail Modal */}
+      {historyModalOpen && (
+        <div style={{
+          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+          background: 'rgba(0,0,0,0.5)', zIndex: 1000,
+          display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem'
+        }}>
+          <div className="card" style={{ maxWidth: '850px', width: '100%', maxHeight: '85vh', overflow: 'hidden', display: 'flex', flexDirection: 'column', padding: 0 }}>
+            {/* Modal Header */}
+            <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <History size={20} style={{ color: 'var(--color-primary)' }} />
+                <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: '700' }}>
+                  Platform-Wide Inventory Audit Trail
+                </h3>
+              </div>
+              <button
+                onClick={() => setHistoryModalOpen(false)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-secondary)' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div style={{ padding: '1.25rem 1.5rem', overflowY: 'auto', flex: 1 }}>
+              {historyLoading ? (
+                <div style={{ textAlign: 'center', padding: '3rem' }}>
+                  <Loader2 size={24} className="spin" style={{ margin: '0 auto', color: 'var(--color-primary)' }} />
+                  <p style={{ marginTop: '0.5rem', color: 'var(--color-text-secondary)', fontSize: '0.85rem' }}>
+                    Loading audit trail...
+                  </p>
+                </div>
+              ) : historyEvents.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '3rem' }}>
+                  <Clock size={32} style={{ color: 'var(--color-text-disabled)', margin: '0 auto 0.5rem' }} />
+                  <p style={{ fontWeight: '600', color: 'var(--color-text-primary)' }}>No inventory movements logged</p>
+                  <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.85rem' }}>Recent sales, returns, and adjustments will appear here automatically.</p>
+                </div>
+              ) : (
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--color-border)', textAlign: 'left', color: 'var(--color-text-secondary)' }}>
+                      <th style={{ padding: '0.5rem' }}>Product</th>
+                      <th style={{ padding: '0.5rem' }}>Movement Type</th>
+                      <th style={{ padding: '0.5rem' }}>Stock Change</th>
+                      <th style={{ padding: '0.5rem' }}>Actor</th>
+                      <th style={{ padding: '0.5rem' }}>Reference</th>
+                      <th style={{ padding: '0.5rem' }}>Timestamp</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {historyEvents.map((ev) => {
+                      const deltaPositive = ev.quantityChange > 0
+                      return (
+                        <tr key={ev.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
+                          <td style={{ padding: '0.65rem 0.5rem', fontWeight: '600' }}>
+                            {ev.productName || `#${ev.productId}`}
+                          </td>
+                          <td style={{ padding: '0.65rem 0.5rem' }}>
+                            <span style={{
+                              padding: '0.15rem 0.5rem',
+                              borderRadius: '4px',
+                              fontSize: '0.72rem',
+                              fontWeight: '700',
+                              background: 'var(--color-bg-subtle, rgba(0,0,0,0.05))',
+                              color: 'var(--color-text-primary)'
+                            }}>
+                              {ev.eventType}
+                            </span>
+                          </td>
+                          <td style={{ padding: '0.65rem 0.5rem' }}>
+                            <span style={{
+                              fontWeight: '700',
+                              color: deltaPositive ? '#15803d' : '#ea580c'
+                            }}>
+                              {deltaPositive ? `+${ev.quantityChange}` : ev.quantityChange}
+                            </span>
+                            <span style={{ fontSize: '0.75rem', color: 'var(--color-text-disabled)', marginLeft: '0.3rem' }}>
+                              ({ev.previousStock} → {ev.newStock})
+                            </span>
+                          </td>
+                          <td style={{ padding: '0.65rem 0.5rem', fontSize: '0.8rem', color: 'var(--color-text-secondary)' }}>
+                            {ev.actorRole || 'SYSTEM'} #{ev.actorId || ''}
+                          </td>
+                          <td style={{ padding: '0.65rem 0.5rem', fontSize: '0.8rem', color: 'var(--color-text-secondary)' }}>
+                            {ev.referenceId || 'Manual'}
+                          </td>
+                          <td style={{ padding: '0.65rem 0.5rem', fontSize: '0.78rem', color: 'var(--color-text-disabled)' }}>
+                            {ev.createdAt ? new Date(ev.createdAt).toLocaleString() : ''}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div style={{ padding: '0.75rem 1.5rem', borderTop: '1px solid var(--color-border)', display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                onClick={() => setHistoryModalOpen(false)}
+                className="btn btn-secondary"
+                style={{ fontSize: '0.85rem' }}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -55,8 +55,10 @@ const SidebarItem = ({ item, allPaths = [], isCollapsed = false }) => {
         borderRadius: 'var(--radius-md)',
         minHeight: isCollapsed ? '44px' : '40px',
         margin: isCollapsed ? '2px 4px' : '2px 0',
-        fontSize: '0.875rem',
-        fontWeight: isActive ? '600' : '400',
+        fontSize: '14px',
+        fontWeight: isActive ? '600' : '500',
+        fontFamily: 'var(--font-sans)',
+        letterSpacing: '0.01em',
         color: isActive ? 'var(--color-sidebar-active-text, #FFFFFF)' : 'var(--color-sidebar-text-primary, var(--color-text-primary))',
         backgroundColor: isActive ? 'var(--color-sidebar-active-bg, var(--color-primary))' : 'transparent',
         borderLeft: 'none',
@@ -153,14 +155,18 @@ const SidebarGroup = ({ group, allPaths = [], isCollapsed = false }) => (
         aria-hidden="true"
       />
     ) : (
-      <p style={{
-        fontSize: '0.65rem',
-        fontWeight: '700',
-        textTransform: 'uppercase',
-        letterSpacing: '0.1em',
-        color: 'var(--color-sidebar-text-secondary, var(--color-text-muted))',
-        padding: '0.75rem 1rem 0.375rem',
-      }}>
+      <p
+        className="sidebar-group-title"
+        style={{
+          fontSize: '10.5px',
+          fontWeight: '600',
+          textTransform: 'uppercase',
+          letterSpacing: '0.1em',
+          fontFamily: 'var(--font-mono)',
+          color: 'var(--color-sidebar-text-secondary, var(--color-text-muted))',
+          padding: '0.75rem 1rem 0.375rem',
+        }}
+      >
         {group.group}
       </p>
     )}

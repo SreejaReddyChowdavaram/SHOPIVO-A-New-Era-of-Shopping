@@ -138,10 +138,28 @@ const CustomerOrderDetails = () => {
             <Clock size={12} /> DUE ON DELIVERY (COD)
           </span>
         )
+      case 'REFUND_REQUESTED':
+        return (
+          <span className="badge badge-warning" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+            <Clock size={12} /> AWAITING SELLER APPROVAL
+          </span>
+        )
+      case 'REFUND_PROCESSING':
+        return (
+          <span className="badge badge-warning" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+            <Clock size={12} /> REFUND PROCESSING
+          </span>
+        )
       case 'REFUNDED':
         return (
           <span className="badge badge-neutral" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
             <RotateCcw size={12} /> REFUNDED
+          </span>
+        )
+      case 'CANCELLED':
+        return (
+          <span className="badge badge-neutral" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+            <Ban size={12} /> CANCELLED
           </span>
         )
       default:
@@ -159,8 +177,21 @@ const CustomerOrderDetails = () => {
     try {
       const updatedOrder = await cancelOrder(order.id, finalReason)
       setOrder(updatedOrder)
+      try {
+        const updatedPayment = await getPaymentByOrderId(order.id)
+        if (updatedPayment) setPayment(updatedPayment)
+      } catch {
+        // ignore
+      }
       setShowCancelModal(false)
-      setCancelSuccessMsg('Your order has been cancelled successfully. Reserved items have been released.')
+      if (updatedOrder.status === 'CANCELLATION_REQUESTED') {
+        setCancelSuccessMsg(`Your cancellation request for Order #${updatedOrder.id} has been submitted. The seller will review and approve the refund.`)
+      } else {
+        const refundNotice = payment && (payment.paymentStatus === 'SUCCESS' || payment.paymentStatus === 'REFUNDED' || payment.paymentStatus === 'REFUND_PROCESSING')
+          ? ` A full refund of ${formatPrice(payment.amount || order.totalAmount)} has been initiated to your original payment method.`
+          : ''
+        setCancelSuccessMsg(`Your order has been cancelled successfully. Reserved items have been returned to inventory.${refundNotice}`)
+      }
     } catch (err) {
       setCancelError(err.response?.data?.message || err.message || 'Failed to cancel order.')
     } finally {
@@ -239,11 +270,12 @@ const CustomerOrderDetails = () => {
   }
 
   const isCancelled = order.status === 'CANCELLED'
-  const isCancellable = order.status === 'PENDING'
+  const isCancellationRequested = order.status === 'CANCELLATION_REQUESTED'
+  const isCancellable = order.status === 'PENDING' || order.status === 'CONFIRMED'
   const isDelivered = order.status === 'DELIVERED'
   const isReturnEligible = order.status !== 'CANCELLED' && order.status !== 'PENDING' && returnEligibility?.eligible
   const currentStatusIndex = STATUS_ORDER.indexOf(order.status)
-  const isPaid = payment && (payment.paymentStatus === 'SUCCESS' || payment.paymentStatus === 'REFUNDED')
+  const isPaid = payment && (payment.paymentStatus === 'SUCCESS' || payment.paymentStatus === 'REFUNDED' || payment.paymentStatus === 'REFUND_PROCESSING')
 
   // Calculate refund preview for modal
   const selectedItem = order.items.find(i => String(i.id) === String(selectedReturnItemId))
@@ -468,8 +500,8 @@ const CustomerOrderDetails = () => {
               </h1>
               <span
                 style={{
-                  color: isCancelled ? 'var(--color-danger)' : 'var(--color-primary)',
-                  backgroundColor: isCancelled ? 'var(--color-danger-subtle)' : 'var(--color-primary-subtle)',
+                  color: isCancelled ? 'var(--color-danger)' : isCancellationRequested ? '#d97706' : 'var(--color-primary)',
+                  backgroundColor: isCancelled ? 'var(--color-danger-subtle)' : isCancellationRequested ? 'rgba(245, 158, 11, 0.15)' : 'var(--color-primary-subtle)',
                   padding: '0.2rem 0.6rem',
                   borderRadius: 'var(--radius-xs)',
                   fontSize: '0.7rem',
@@ -478,7 +510,7 @@ const CustomerOrderDetails = () => {
                   letterSpacing: '0.04em',
                 }}
               >
-                {order.status}
+                {order.status === 'CANCELLATION_REQUESTED' ? 'CANCELLATION REQUESTED' : order.status}
               </span>
             </div>
             <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.8125rem', margin: 0 }}>
@@ -498,7 +530,36 @@ const CustomerOrderDetails = () => {
 
         {/* ── Status Timeline / Cancellation Banner ── */}
         <div style={{ marginTop: '1.5rem' }}>
-          {isCancelled ? (
+          {isCancellationRequested ? (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.6rem',
+                backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                padding: '1.15rem 1.35rem',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid rgba(245, 158, 11, 0.3)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', color: '#d97706' }}>
+                <Clock size={20} style={{ flexShrink: 0 }} />
+                <h4 style={{ fontWeight: '700', fontSize: '0.9375rem', margin: 0 }}>
+                  Cancellation Requested — Awaiting Seller Approval
+                </h4>
+              </div>
+              <div style={{ fontSize: '0.8125rem', color: 'var(--color-text-primary)', paddingLeft: '1.9rem', lineHeight: '1.5' }}>
+                <p style={{ margin: '0 0 0.4rem' }}>
+                  You have requested to cancel this order. The seller has been notified to review and approve the cancellation and refund.
+                </p>
+                {order.cancellationReason && (
+                  <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: '0.75rem' }}>
+                    <strong>Reason:</strong> {order.cancellationReason}
+                  </p>
+                )}
+              </div>
+            </div>
+          ) : isCancelled ? (
             <div
               style={{
                 display: 'flex',
@@ -516,19 +577,61 @@ const CustomerOrderDetails = () => {
               </div>
               
               <div style={{ fontSize: '0.8125rem', color: 'var(--color-text-primary)', paddingLeft: '1.9rem', lineHeight: '1.5' }}>
-                {order.cancellationReason && (
-                  <p style={{ margin: '0 0 0.25rem' }}>
-                    <strong>Reason:</strong> {order.cancellationReason}
-                  </p>
-                )}
-                {order.cancelledAt && (
-                  <p style={{ margin: '0 0 0.25rem', color: 'var(--color-text-secondary)', fontSize: '0.75rem' }}>
-                    Cancelled on: {formatDate(order.cancelledAt)}
-                  </p>
-                )}
-                <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: '0.75rem' }}>
-                  Product stock has been restored. {isPaid ? 'For paid orders, refunds are managed under the Returns & Refunds policy.' : 'No charges apply.'}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.25rem', marginBottom: '0.45rem' }}>
+                  {order.cancellationReason && (
+                    <p style={{ margin: 0 }}>
+                      <strong>Reason:</strong> {order.cancellationReason}
+                    </p>
+                  )}
+                  {order.cancelledAt && (
+                    <p style={{ margin: 0, color: 'var(--color-text-secondary)' }}>
+                      <strong>Cancelled on:</strong> {formatDate(order.cancelledAt)}
+                    </p>
+                  )}
+                </div>
+
+                <p style={{ margin: '0 0 0.5rem', color: 'var(--color-text-secondary)', fontSize: '0.75rem' }}>
+                  ✓ Product stock has been returned to seller inventory.
                 </p>
+
+                {/* Refund Status Card inside Cancellation Banner */}
+                {payment && (payment.paymentStatus === 'REFUNDED' || payment.paymentStatus === 'REFUND_PROCESSING') && (
+                  <div
+                    style={{
+                      marginTop: '0.65rem',
+                      padding: '0.85rem 1rem',
+                      borderRadius: 'var(--radius-sm)',
+                      backgroundColor: 'var(--color-surface)',
+                      border: '1px solid var(--color-border-subtle)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.4rem',
+                      fontSize: '0.8125rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontWeight: '700', color: 'var(--color-text-primary)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                        <RotateCcw size={14} color="var(--color-primary)" /> Refund Status
+                      </span>
+                      {renderPaymentBadge(payment.paymentStatus)}
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--color-text-secondary)', fontSize: '0.75rem' }}>
+                      <span>Refund Amount:</span>
+                      <strong style={{ color: 'var(--color-text-primary)' }}>{formatPrice(payment.amount || order.totalAmount)}</strong>
+                    </div>
+                    {payment.refundProviderId && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--color-text-secondary)', fontSize: '0.725rem', fontFamily: 'monospace' }}>
+                        <span>Refund Ref / ID:</span>
+                        <span>{payment.refundProviderId}</span>
+                      </div>
+                    )}
+                    <div style={{ fontSize: '0.725rem', color: 'var(--color-text-muted)', marginTop: '0.15rem' }}>
+                      {payment.paymentStatus === 'REFUNDED'
+                        ? 'Refund processed to original payment method.'
+                        : 'Refund initiated with payment gateway. Typically credited to your original account in 5–7 business days.'}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           ) : (
@@ -809,11 +912,11 @@ const CustomerOrderDetails = () => {
                 </div>
               )}
 
-              <p style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)', margin: 0, lineHeight: 1.45 }}>
-                Are you sure you want to cancel this order? Once cancelled, the items will be restored to inventory.
+              <p style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)', margin: 0, lineHeight: 1.5 }}>
+                Are you sure you want to cancel this order? Your cancellation will be processed according to the order's fulfillment and refund policy.
               </p>
 
-              {/* Items Summary in Modal */}
+              {/* Order & Items Summary in Modal */}
               <div
                 style={{
                   backgroundColor: 'var(--color-bg)',
@@ -823,9 +926,31 @@ const CustomerOrderDetails = () => {
                   fontSize: '0.8125rem',
                 }}
               >
-                <span style={{ fontWeight: '700', color: 'var(--color-text-primary)' }}>
-                  Cancelling {order.totalItems} item{order.totalItems > 1 ? 's' : ''} (Total: {formatPrice(order.totalAmount)})
-                </span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', borderBottom: '1px solid var(--color-border-subtle)', paddingBottom: '0.4rem' }}>
+                  <span style={{ fontWeight: '700', color: 'var(--color-text-primary)' }}>
+                    Order #{order.id} ({order.orderReference})
+                  </span>
+                  <span style={{ fontWeight: '800', color: 'var(--color-primary)', fontSize: '0.9375rem' }}>
+                    {formatPrice(order.totalAmount)}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginBottom: '0.5rem' }}>
+                  {order.items.map((item) => (
+                    <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--color-text-primary)' }}>
+                      <span style={{ fontWeight: '500', maxWidth: '260px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        • {item.productName}
+                      </span>
+                      <span style={{ color: 'var(--color-text-secondary)', flexShrink: 0 }}>
+                        Qty: {item.quantity} ({formatPrice(item.lineTotal)})
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {payment && (payment.paymentStatus === 'SUCCESS' || payment.paymentStatus === 'REFUNDED') && (
+                  <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)', backgroundColor: 'var(--color-surface)', padding: '0.45rem 0.65rem', borderRadius: '4px', border: '1px solid var(--color-border-subtle)', marginTop: '0.35rem' }}>
+                    ℹ Full refund of <strong>{formatPrice(payment.amount || order.totalAmount)}</strong> will be initiated to your original payment method ({payment.paymentMethod || 'Razorpay'}).
+                  </div>
+                )}
               </div>
 
               {/* Reason Selector */}

@@ -16,6 +16,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -47,6 +48,9 @@ class PasswordResetServiceTest {
 
     @Mock
     private EmailService emailService;
+
+    @Mock
+    private ApplicationEventPublisher events;
 
     @InjectMocks
     private PasswordResetService passwordResetService;
@@ -104,7 +108,7 @@ class PasswordResetServiceTest {
 
         when(otpRepository.findTopByEmailIgnoreCaseAndPortalRoleAndConsumedAtIsNullOrderByCreatedAtDesc(
                 "customer@shopivo.test", User.Role.CUSTOMER)).thenReturn(Optional.empty());
-        when(userRepository.findByEmail("customer@shopivo.test")).thenReturn(Optional.of(customerUser));
+        when(userRepository.findByEmailForUpdate("customer@shopivo.test")).thenReturn(Optional.of(customerUser));
         when(passwordEncoder.encode(anyString())).thenReturn("hashed_otp_value");
 
         Map<String, Object> response = passwordResetService.requestOtp(request);
@@ -125,11 +129,17 @@ class PasswordResetServiceTest {
         assertThat(savedOtp.getOtpHash()).isEqualTo("hashed_otp_value");
         assertThat(savedOtp.getAttempts()).isEqualTo(0);
 
-        verify(emailService).sendPasswordResetOtp(eq("customer@shopivo.test"), eq("Alice"), anyString(), eq(10));
+        ArgumentCaptor<PasswordResetOtpIssued> issued = ArgumentCaptor.forClass(PasswordResetOtpIssued.class);
+        verify(events).publishEvent(issued.capture());
+        assertThat(issued.getValue().email()).isEqualTo("customer@shopivo.test");
+        assertThat(issued.getValue().recipientName()).isEqualTo("Alice");
+        assertThat(issued.getValue().otp()).matches("\\d{6}");
+        assertThat(issued.getValue().expiryMinutes()).isEqualTo(10);
+        assertThat(issued.getValue().toString()).doesNotContain(issued.getValue().otp());
     }
 
     @Test
-    @DisplayName("Request OTP enforces 60-second resend cooldown")
+    @DisplayName("Request OTP inside the 60-second cooldown issues nothing and does not say so")
     void testRequestOtp_CooldownEnforced() {
         ForgotPasswordRequestOtpRequest request = ForgotPasswordRequestOtpRequest.builder()
                 .email("customer@shopivo.test")
@@ -143,87 +153,68 @@ class PasswordResetServiceTest {
         when(otpRepository.findTopByEmailIgnoreCaseAndPortalRoleAndConsumedAtIsNullOrderByCreatedAtDesc(
                 "customer@shopivo.test", User.Role.CUSTOMER)).thenReturn(Optional.of(recentOtp));
 
-        assertThatThrownBy(() -> passwordResetService.requestOtp(request))
-                .isInstanceOf(ResponseStatusException.class)
-                .satisfies(ex -> {
-                    ResponseStatusException rse = (ResponseStatusException) ex;
-                    assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
-                    assertThat(rse.getReason()).contains("Please wait");
-                });
+        when(userRepository.findByEmailForUpdate("customer@shopivo.test")).thenReturn(Optional.of(customerUser));
 
-        verify(emailService, never()).sendPasswordResetOtp(anyString(), anyString(), anyString(), anyInt());
+        Map<String, Object> response = passwordResetService.requestOtp(request);
+
+        assertThat(response.get("success")).isEqualTo(true);
+        assertThat((String) response.get("message")).startsWith("If an account matches these details");
+        verify(otpRepository, never()).save(any());
+        verifyNoInteractions(events);
     }
 
     @Test
-    @DisplayName("Request OTP throws NOT_FOUND when email does not exist")
-    void testRequestOtp_UserNotFound_ThrowsNotFound() {
+    @DisplayName("Request OTP does not reveal that an email is unknown")
+    void testRequestOtp_UserNotFound_NotRevealed() {
         ForgotPasswordRequestOtpRequest request = ForgotPasswordRequestOtpRequest.builder()
                 .email("unknown@shopivo.test")
                 .portalRole(User.Role.CUSTOMER)
                 .build();
 
-        when(otpRepository.findTopByEmailIgnoreCaseAndPortalRoleAndConsumedAtIsNullOrderByCreatedAtDesc(
-                "unknown@shopivo.test", User.Role.CUSTOMER)).thenReturn(Optional.empty());
-        when(userRepository.findByEmail("unknown@shopivo.test")).thenReturn(Optional.empty());
+        when(userRepository.findByEmailForUpdate("unknown@shopivo.test")).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> passwordResetService.requestOtp(request))
-                .isInstanceOf(ResponseStatusException.class)
-                .satisfies(ex -> {
-                    ResponseStatusException rse = (ResponseStatusException) ex;
-                    assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
-                    assertThat(rse.getReason()).contains("No account found");
-                });
+        Map<String, Object> response = passwordResetService.requestOtp(request);
 
-        verify(emailService, never()).sendPasswordResetOtp(anyString(), anyString(), anyString(), anyInt());
+        assertThat(response.get("success")).isEqualTo(true);
+        assertThat((String) response.get("message")).startsWith("If an account matches these details");
         verify(otpRepository, never()).save(any());
+        verifyNoInteractions(events);
     }
 
     @Test
-    @DisplayName("Request OTP throws BAD_REQUEST on role mismatch (Customer trying Admin portal)")
-    void testRequestOtp_RoleMismatch_ThrowsBadRequest() {
+    @DisplayName("Request OTP does not reveal which portal an account belongs to")
+    void testRequestOtp_RoleMismatch_NotRevealed() {
         ForgotPasswordRequestOtpRequest request = ForgotPasswordRequestOtpRequest.builder()
                 .email("customer@shopivo.test")
                 .portalRole(User.Role.ADMIN)
                 .build();
 
-        when(otpRepository.findTopByEmailIgnoreCaseAndPortalRoleAndConsumedAtIsNullOrderByCreatedAtDesc(
-                "customer@shopivo.test", User.Role.ADMIN)).thenReturn(Optional.empty());
-        when(userRepository.findByEmail("customer@shopivo.test")).thenReturn(Optional.of(customerUser));
+        when(userRepository.findByEmailForUpdate("customer@shopivo.test")).thenReturn(Optional.of(customerUser));
 
-        assertThatThrownBy(() -> passwordResetService.requestOtp(request))
-                .isInstanceOf(ResponseStatusException.class)
-                .satisfies(ex -> {
-                    ResponseStatusException rse = (ResponseStatusException) ex;
-                    assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-                    assertThat(rse.getReason()).contains("registered under the CUSTOMER Portal");
-                });
+        Map<String, Object> response = passwordResetService.requestOtp(request);
 
-        verify(emailService, never()).sendPasswordResetOtp(anyString(), anyString(), anyString(), anyInt());
+        assertThat(response.get("success")).isEqualTo(true);
+        assertThat((String) response.get("message")).startsWith("If an account matches these details");
         verify(otpRepository, never()).save(any());
+        verifyNoInteractions(events);
     }
 
     @Test
-    @DisplayName("Request OTP throws FORBIDDEN when account is disabled")
-    void testRequestOtp_DisabledUser_ThrowsForbidden() {
+    @DisplayName("Request OTP does not reveal that an account is disabled")
+    void testRequestOtp_DisabledUser_NotRevealed() {
         ForgotPasswordRequestOtpRequest request = ForgotPasswordRequestOtpRequest.builder()
                 .email("seller@shopivo.test")
                 .portalRole(User.Role.SELLER)
                 .build();
 
-        when(otpRepository.findTopByEmailIgnoreCaseAndPortalRoleAndConsumedAtIsNullOrderByCreatedAtDesc(
-                "seller@shopivo.test", User.Role.SELLER)).thenReturn(Optional.empty());
-        when(userRepository.findByEmail("seller@shopivo.test")).thenReturn(Optional.of(sellerUser));
+        when(userRepository.findByEmailForUpdate("seller@shopivo.test")).thenReturn(Optional.of(sellerUser));
 
-        assertThatThrownBy(() -> passwordResetService.requestOtp(request))
-                .isInstanceOf(ResponseStatusException.class)
-                .satisfies(ex -> {
-                    ResponseStatusException rse = (ResponseStatusException) ex;
-                    assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
-                    assertThat(rse.getReason()).contains("disabled");
-                });
+        Map<String, Object> response = passwordResetService.requestOtp(request);
 
-        verify(emailService, never()).sendPasswordResetOtp(anyString(), anyString(), anyString(), anyInt());
+        assertThat(response.get("success")).isEqualTo(true);
+        assertThat((String) response.get("message")).startsWith("If an account matches these details");
         verify(otpRepository, never()).save(any());
+        verifyNoInteractions(events);
     }
 
     @Test
@@ -245,6 +236,7 @@ class PasswordResetServiceTest {
                 .maxAttempts(5)
                 .build();
 
+        when(userRepository.findByEmailForUpdate("customer@shopivo.test")).thenReturn(Optional.of(customerUser));
         when(otpRepository.findTopByEmailIgnoreCaseAndPortalRoleAndConsumedAtIsNullOrderByCreatedAtDesc(
                 "customer@shopivo.test", User.Role.CUSTOMER)).thenReturn(Optional.of(record));
         when(passwordEncoder.matches("123456", "hashed_123456")).thenReturn(true);
@@ -258,7 +250,7 @@ class PasswordResetServiceTest {
     }
 
     @Test
-    @DisplayName("Verify OTP increments attempts on incorrect OTP and reports remaining count")
+    @DisplayName("Verify OTP increments attempts on incorrect OTP without revealing the count")
     void testVerifyOtp_IncorrectOtp() {
         VerifyOtpRequest request = VerifyOtpRequest.builder()
                 .email("customer@shopivo.test")
@@ -276,6 +268,7 @@ class PasswordResetServiceTest {
                 .maxAttempts(5)
                 .build();
 
+        when(userRepository.findByEmailForUpdate("customer@shopivo.test")).thenReturn(Optional.of(customerUser));
         when(otpRepository.findTopByEmailIgnoreCaseAndPortalRoleAndConsumedAtIsNullOrderByCreatedAtDesc(
                 "customer@shopivo.test", User.Role.CUSTOMER)).thenReturn(Optional.of(record));
         when(passwordEncoder.matches("999999", "hashed_123456")).thenReturn(false);
@@ -285,7 +278,7 @@ class PasswordResetServiceTest {
                 .satisfies(ex -> {
                     ResponseStatusException rse = (ResponseStatusException) ex;
                     assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-                    assertThat(rse.getReason()).contains("3 attempt(s) remaining");
+                    assertThat(rse.getReason()).contains("Invalid or expired verification code");
                 });
 
         assertThat(record.getAttempts()).isEqualTo(2);
@@ -311,6 +304,7 @@ class PasswordResetServiceTest {
                 .maxAttempts(5)
                 .build();
 
+        when(userRepository.findByEmailForUpdate("customer@shopivo.test")).thenReturn(Optional.of(customerUser));
         when(otpRepository.findTopByEmailIgnoreCaseAndPortalRoleAndConsumedAtIsNullOrderByCreatedAtDesc(
                 "customer@shopivo.test", User.Role.CUSTOMER)).thenReturn(Optional.of(record));
         when(passwordEncoder.matches("999999", "hashed_123456")).thenReturn(false);
@@ -320,7 +314,7 @@ class PasswordResetServiceTest {
                 .satisfies(ex -> {
                     ResponseStatusException rse = (ResponseStatusException) ex;
                     assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-                    assertThat(rse.getReason()).contains("Maximum verification attempts exceeded");
+                    assertThat(rse.getReason()).contains("Invalid or expired verification code");
                 });
 
         assertThat(record.getAttempts()).isEqualTo(5);
@@ -347,6 +341,7 @@ class PasswordResetServiceTest {
                 .maxAttempts(5)
                 .build();
 
+        when(userRepository.findByEmailForUpdate("customer@shopivo.test")).thenReturn(Optional.of(customerUser));
         when(otpRepository.findTopByEmailIgnoreCaseAndPortalRoleAndConsumedAtIsNullOrderByCreatedAtDesc(
                 "customer@shopivo.test", User.Role.CUSTOMER)).thenReturn(Optional.of(record));
 
@@ -379,6 +374,7 @@ class PasswordResetServiceTest {
                 .expiresAt(Instant.now().plus(Duration.ofMinutes(10)))
                 .build();
 
+        when(userRepository.findByEmailForUpdate("customer@shopivo.test")).thenReturn(Optional.of(customerUser));
         when(otpRepository.findByResetTokenAndConsumedAtIsNull("valid-token-uuid")).thenReturn(Optional.of(record));
         when(userRepository.findById(101L)).thenReturn(Optional.of(customerUser));
         when(passwordEncoder.encode("NewCustomerPass2026!")).thenReturn("new_bcrypt_hash");
@@ -414,6 +410,7 @@ class PasswordResetServiceTest {
                 .expiresAt(Instant.now().plus(Duration.ofMinutes(10)))
                 .build();
 
+        when(userRepository.findByEmailForUpdate("seller@shopivo.test")).thenReturn(Optional.of(sellerUser));
         when(otpRepository.findByResetTokenAndConsumedAtIsNull("seller-token-uuid")).thenReturn(Optional.of(record));
         when(userRepository.findById(202L)).thenReturn(Optional.of(sellerUser));
         when(passwordEncoder.encode("NewSellerPass2026!")).thenReturn("new_seller_hash");
@@ -462,25 +459,17 @@ class PasswordResetServiceTest {
                 .confirmPassword("NewPass2026!")
                 .build();
 
-        PasswordResetOtp record = PasswordResetOtp.builder()
-                .id(1L)
-                .userId(101L) // Customer user
-                .email("customer@shopivo.test")
-                .portalRole(User.Role.CUSTOMER)
-                .resetToken("token-uuid")
-                .expiresAt(Instant.now().plus(Duration.ofMinutes(10)))
-                .build();
-
-        when(otpRepository.findByResetTokenAndConsumedAtIsNull("token-uuid")).thenReturn(Optional.of(record));
-        when(userRepository.findById(101L)).thenReturn(Optional.of(customerUser));
+        when(userRepository.findByEmailForUpdate("customer@shopivo.test")).thenReturn(Optional.of(customerUser));
 
         assertThatThrownBy(() -> passwordResetService.resetPassword(request))
                 .isInstanceOf(ResponseStatusException.class)
                 .satisfies(ex -> {
                     ResponseStatusException rse = (ResponseStatusException) ex;
-                    assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-                    assertThat(rse.getReason()).contains("registered as CUSTOMER");
+                    assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(rse.getReason()).doesNotContain("CUSTOMER");
                 });
+
+        verify(userRepository, never()).save(any());
     }
 
     @Test
@@ -503,6 +492,7 @@ class PasswordResetServiceTest {
                 .expiresAt(Instant.now().plus(Duration.ofMinutes(10)))
                 .build();
 
+        when(userRepository.findByEmailForUpdate("admin@shopivo.test")).thenReturn(Optional.of(adminUser));
         when(otpRepository.findByResetTokenAndConsumedAtIsNull("admin-token-uuid")).thenReturn(Optional.of(record));
         when(userRepository.findById(303L)).thenReturn(Optional.of(adminUser));
         when(passwordEncoder.encode("SuperAdmin2026!#")).thenReturn("new_admin_hash");
@@ -536,27 +526,16 @@ class PasswordResetServiceTest {
     }
 
     @Test
-    @DisplayName("Request OTP when email transmission throws exception fails without completing transaction")
-    void testRequestOtp_WhenEmailTransmissionFails_ThrowsException() {
-        ForgotPasswordRequestOtpRequest request = ForgotPasswordRequestOtpRequest.builder()
-                .email("customer@shopivo.test")
-                .portalRole(User.Role.CUSTOMER)
-                .build();
-
-        when(otpRepository.findTopByEmailIgnoreCaseAndPortalRoleAndConsumedAtIsNullOrderByCreatedAtDesc(
-                "customer@shopivo.test", User.Role.CUSTOMER)).thenReturn(Optional.empty());
-        when(userRepository.findByEmail("customer@shopivo.test")).thenReturn(Optional.of(customerUser));
-        when(passwordEncoder.encode(anyString())).thenReturn("hashed_otp_value");
-
+    @DisplayName("A failing SMTP server is logged, not propagated to the caller")
+    void testOtpMailer_WhenEmailTransmissionFails_DoesNotPropagate() {
         doThrow(new ResponseStatusException(HttpStatus.BAD_GATEWAY, "SMTP connection failure"))
                 .when(emailService).sendPasswordResetOtp(anyString(), anyString(), anyString(), anyInt());
+        PasswordResetOtpMailer mailer = new PasswordResetOtpMailer(emailService);
 
-        assertThatThrownBy(() -> passwordResetService.requestOtp(request))
-                .isInstanceOf(ResponseStatusException.class)
-                .satisfies(ex -> {
-                    ResponseStatusException rse = (ResponseStatusException) ex;
-                    assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
-                });
+        mailer.onOtpIssued(new PasswordResetOtpIssued("customer@shopivo.test", "Alice", "123456", 10));
+
+        verify(emailService, timeout(2000)).sendPasswordResetOtp("customer@shopivo.test", "Alice", "123456", 10);
+        mailer.shutdown();
     }
 }
 

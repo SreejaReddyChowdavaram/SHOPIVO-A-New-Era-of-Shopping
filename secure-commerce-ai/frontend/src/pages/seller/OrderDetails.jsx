@@ -113,6 +113,7 @@ const SellerOrderDetails = () => {
   }
 
   const isCancelled = order.status === 'CANCELLED'
+  const isCancellationRequested = order.status === 'CANCELLATION_REQUESTED'
   const isDelivered = order.status === 'DELIVERED'
   const currentStepIdx = STEPS.findIndex(s => s.key === order.status)
   const badge = STATUS_BADGE[order.status] || STATUS_BADGE.PENDING
@@ -181,7 +182,43 @@ const SellerOrderDetails = () => {
       </div>
 
       {/* Lifecycle Stepper / Cancelled Banner */}
-      {isCancelled ? (
+      {isCancellationRequested ? (
+        <div className="card" style={{
+          marginBottom: '2rem',
+          background: 'rgba(245, 158, 11, 0.08)',
+          borderColor: 'rgba(245, 158, 11, 0.3)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '1rem',
+          padding: '1.25rem 1.5rem'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+            <Clock size={28} color="#d97706" />
+            <div>
+              <h3 style={{ fontWeight: '700', color: '#d97706', marginBottom: '0.25rem' }}>
+                Customer Requested Order Cancellation
+              </h3>
+              <p style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)', marginBottom: '0.25rem' }}>
+                The customer has requested to cancel this order. Your approval is required before a refund can be issued.
+              </p>
+              {order.cancellationReason && (
+                <p style={{ fontSize: '0.8125rem', color: 'var(--color-text-primary)', margin: 0 }}>
+                  <strong>Reason:</strong> {order.cancellationReason}
+                </p>
+              )}
+            </div>
+          </div>
+          <button
+            onClick={() => navigate('/seller/refunds')}
+            className="btn btn-primary"
+            style={{ backgroundColor: '#059669', display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8125rem' }}
+          >
+            Review in Refund Requests
+          </button>
+        </div>
+      ) : isCancelled ? (
         <div className="card" style={{
           marginBottom: '2rem',
           background: 'rgba(239, 68, 68, 0.08)',
@@ -196,9 +233,19 @@ const SellerOrderDetails = () => {
             <h3 style={{ fontWeight: '700', color: 'var(--color-danger)', marginBottom: '0.25rem' }}>
               Order Cancelled
             </h3>
-            <p style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>
-              This order was cancelled. Reserved inventory was automatically returned to stock.
+            <p style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)', marginBottom: '0.25rem' }}>
+              This order was cancelled. Reserved inventory was automatically returned to your stock.
             </p>
+            {order.cancellationReason && (
+              <p style={{ fontSize: '0.8125rem', color: 'var(--color-text-primary)', margin: '0 0 0.15rem' }}>
+                <strong>Reason:</strong> {order.cancellationReason}
+              </p>
+            )}
+            {order.cancelledAt && (
+              <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', margin: 0 }}>
+                Cancelled on: {formatDate(order.cancelledAt)}
+              </p>
+            )}
           </div>
         </div>
       ) : (
@@ -278,7 +325,7 @@ const SellerOrderDetails = () => {
       )}
 
       {/* Fulfillment Actions Card (if not terminal) */}
-      {!isCancelled && !isDelivered && nextAction && (
+      {!isCancelled && !isCancellationRequested && !isDelivered && nextAction && (
         <div className="card" style={{
           marginBottom: '2rem',
           padding: '1.5rem',

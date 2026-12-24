@@ -7,6 +7,8 @@ import com.securecommerce.platform.analytics.dto.DateRange;
 import com.securecommerce.platform.analytics.dto.DateRangeResolver;
 import com.securecommerce.platform.analytics.service.AdminAnalyticsService;
 import com.securecommerce.platform.common.ApiResponse;
+import com.securecommerce.platform.search.dto.SearchAnalyticsResponse;
+import com.securecommerce.platform.search.service.ProductSearchService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -26,6 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminAnalyticsController {
 
     private final AdminAnalyticsService adminAnalyticsService;
+    private final ProductSearchService productSearchService;
 
     /**
      * GET /api/admin/analytics/overview?range={today|7d|30d|this_month|last_month|this_year|all|custom}&startDate=...&endDate=...
@@ -63,6 +66,16 @@ public class AdminAnalyticsController {
     public ResponseEntity<ApiResponse<AdminRecentActivityResponse>> getRecentActivity() {
         AdminRecentActivityResponse recentActivity = adminAnalyticsService.getRecentActivity();
         return ResponseEntity.ok(ApiResponse.success("Admin recent activity retrieved", recentActivity));
+    }
+
+    /**
+     * GET /api/admin/analytics/search-recommendations
+     */
+    @GetMapping("/search-recommendations")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<SearchAnalyticsResponse>> getSearchRecommendationAnalytics() {
+        SearchAnalyticsResponse response = productSearchService.getSearchAnalytics();
+        return ResponseEntity.ok(ApiResponse.success("Search and recommendation analytics retrieved", response));
     }
 }
 

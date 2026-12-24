@@ -1,6 +1,6 @@
 /**
  * AccountNavigation.js — Single Source of Truth for Customer Navigation
- * Structured into logical sections with clear hierarchy, icons, routes, and badge mappings.
+ * Structured into logical sections with clear hierarchy, icons, and routes.
  */
 
 import {
@@ -26,7 +26,7 @@ export const CUSTOMER_NAV_SECTIONS = [
     items: [
       { label: 'Overview', path: ROUTES.CUSTOMER_DASHBOARD, icon: LayoutDashboard },
       { label: 'Explore Products', path: ROUTES.CUSTOMER_PRODUCTS, icon: ShoppingBag },
-      { label: 'Cart', path: ROUTES.CUSTOMER_CART, icon: ShoppingCart, badgeKey: 'cart' },
+      { label: 'Cart', path: ROUTES.CUSTOMER_CART, icon: ShoppingCart },
       { label: 'Wishlist', path: ROUTES.CUSTOMER_WISHLIST, icon: Heart },
     ],
   },
@@ -46,7 +46,7 @@ export const CUSTOMER_NAV_SECTIONS = [
       { label: 'Spending Analytics', path: ROUTES.CUSTOMER_ANALYTICS, icon: TrendingUp },
       { label: 'My Profile & Addresses', path: ROUTES.CUSTOMER_PROFILE, icon: User },
       { label: 'Login Activity', path: ROUTES.CUSTOMER_LOGIN_ACTIVITY, icon: ShieldCheck },
-      { label: 'Notifications', path: ROUTES.CUSTOMER_NOTIFICATIONS, icon: Bell, badgeKey: 'notifications' },
+      { label: 'Notifications', path: ROUTES.CUSTOMER_NOTIFICATIONS, icon: Bell },
     ],
   },
 ]

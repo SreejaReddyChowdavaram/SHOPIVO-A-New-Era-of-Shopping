@@ -17,7 +17,9 @@ import {
   Lock,
   ArrowLeft
 } from 'lucide-react'
-import { getCart, updateQuantity, removeItem, clearCart } from '@/services/cartService'
+import { getCart, updateQuantity, removeItem, clearCart, addItem as cartAdd } from '@/services/cartService'
+import { getFrequentlyBoughtTogether } from '@/services/recommendationService'
+import ProductCard from '@/components/product/ProductCard'
 import { updateCartSummary, clearCartSummary } from '@/store/cartSlice'
 import { ROUTES } from '@/constants/routes'
 
@@ -30,6 +32,7 @@ const Cart = () => {
   const [error, setError] = useState(null)
   const [updatingItemId, setUpdatingItemId] = useState(null)
   const [removingItemId, setRemovingItemId] = useState(null)
+  const [cartRecommendations, setCartRecommendations] = useState([])
 
   const fetchCart = async () => {
     setLoading(true)
@@ -48,6 +51,28 @@ const Cart = () => {
   useEffect(() => {
     fetchCart()
   }, [])
+
+  // Load Frequently Bought Together recommendations for items in the cart
+  useEffect(() => {
+    if (cart?.items?.length > 0) {
+      const pids = cart.items.map((i) => i.product?.id || i.productId).filter(Boolean)
+      if (pids.length > 0) {
+        getFrequentlyBoughtTogether(pids, 4)
+          .then((items) => setCartRecommendations(Array.isArray(items) ? items : []))
+          .catch(() => setCartRecommendations([]))
+      }
+    } else {
+      setCartRecommendations([])
+    }
+  }, [cart?.items?.length])
+
+  const handleAddRecommendation = async (productId) => {
+    try {
+      const updatedCart = await cartAdd(productId, 1)
+      setCart(updatedCart)
+      dispatch(updateCartSummary({ itemCount: updatedCart.totalItems, subtotal: updatedCart.subtotal }))
+    } catch {}
+  }
 
   const handleQuantityChange = async (itemId, currentQty, delta) => {
     const newQty = currentQty + delta
@@ -399,6 +424,47 @@ const Cart = () => {
                 <ArrowRight size={16} />
               </Link>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Frequently Bought Together / Customers Also Bought */}
+      {cartRecommendations.length > 0 && (
+        <div
+          style={{
+            marginTop: '2.5rem',
+            backgroundColor: 'var(--color-surface)',
+            border: '1px solid var(--color-border)',
+            borderRadius: 'var(--radius-md)',
+            padding: '1.5rem',
+            boxShadow: 'var(--shadow-xs)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem' }}>
+            <div>
+              <h2 style={{ fontSize: '1.125rem', fontWeight: '700', color: 'var(--color-text-primary)', margin: 0 }}>
+                Customers Who Bought Items In Your Cart Also Bought
+              </h2>
+              <p style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)', margin: '0.25rem 0 0' }}>
+                Frequently co-ordered complementary products
+              </p>
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+              gap: '1rem',
+            }}
+          >
+            {cartRecommendations.map((prod) => (
+              <ProductCard
+                key={prod.id}
+                product={prod}
+                onAddToCart={handleAddRecommendation}
+              />
+            ))}
           </div>
         </div>
       )}

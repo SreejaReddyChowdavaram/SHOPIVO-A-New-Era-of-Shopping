@@ -20,6 +20,8 @@ import {
   Eye,
   EyeOff,
   User,
+  Phone,
+  Check,
   ArrowRight,
   ArrowLeft,
   AlertCircle,
@@ -83,16 +85,32 @@ export default function CustomerAuth() {
     firstName: '',
     lastName: '',
     email: '',
+    phoneNumber: '',
     password: '',
     confirmPassword: '',
-    agreeTerms: true,
+    agreeTerms: false,
   })
 
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [loadingElapsed, setLoadingElapsed] = useState(0)
   const [error, setError] = useState(null)
   const [successMsg, setSuccessMsg] = useState(null)
+
+  // Track elapsed loading seconds to provide user reassurance during cloud cold starts
+  useEffect(() => {
+    let timer
+    if (loading) {
+      setLoadingElapsed(0)
+      timer = setInterval(() => {
+        setLoadingElapsed((prev) => prev + 1)
+      }, 1000)
+    } else {
+      setLoadingElapsed(0)
+    }
+    return () => clearInterval(timer)
+  }, [loading])
 
   // Handle Sign In Submit
   const handleSignInSubmit = async (e) => {
@@ -146,8 +164,29 @@ export default function CustomerAuth() {
       setError('Please provide a valid email address.')
       return
     }
+    if (!signUpData.phoneNumber.trim()) {
+      setError('Please provide your phone number.')
+      return
+    }
+    const cleanedPhone = signUpData.phoneNumber.replace(/\D/g, '')
+    if (cleanedPhone.length !== 10) {
+      setError('Phone number must be exactly 10 digits.')
+      return
+    }
     if (!signUpData.password || signUpData.password.length < 8) {
       setError('Password must be at least 8 characters long.')
+      return
+    }
+    if (!/[A-Z]/.test(signUpData.password)) {
+      setError('Password must contain at least one uppercase letter (A-Z).')
+      return
+    }
+    if (!/[0-9]/.test(signUpData.password)) {
+      setError('Password must contain at least one number (0-9).')
+      return
+    }
+    if (!/[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?`~]/.test(signUpData.password)) {
+      setError('Password must contain at least one special character (e.g. @, #, $, %).')
       return
     }
     if (signUpData.password !== signUpData.confirmPassword) {
@@ -165,6 +204,7 @@ export default function CustomerAuth() {
         firstName: signUpData.firstName.trim(),
         lastName: signUpData.lastName.trim(),
         email: signUpData.email.trim(),
+        phoneNumber: signUpData.phoneNumber.trim(),
         password: signUpData.password,
         role: 'CUSTOMER',
       })
@@ -419,6 +459,38 @@ export default function CustomerAuth() {
                 <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
                 <span>{error}</span>
               </div>
+              {(error.includes('standby') || error.includes('longer than expected') || error.includes('Cannot reach') || error.includes('spinning up') || error.includes('network connection')) && (
+                <div style={{ marginTop: '0.35rem' }}>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setError(null)
+                      setSuccessMsg('Pinging backend server to wake it up...')
+                      try {
+                        await authService.checkHealth()
+                        setSuccessMsg('Server is online and ready! Please click Sign In again.')
+                      } catch {
+                        setSuccessMsg(null)
+                        setError('Server is still initializing. Please wait about 15–20 seconds and click Retry Connection.')
+                      }
+                    }}
+                    className="btn"
+                    style={{
+                      width: '100%',
+                      fontSize: '0.8125rem',
+                      padding: '0.45rem 0.85rem',
+                      backgroundColor: 'rgba(239, 68, 68, 0.15)',
+                      border: '1px solid rgba(239, 68, 68, 0.4)',
+                      color: '#f87171',
+                      borderRadius: '6px',
+                      cursor: 'pointer',
+                      fontWeight: '600',
+                    }}
+                  >
+                    Retry Connection
+                  </button>
+                </div>
+              )}
               {error.includes('registered with Google') && (
                 <div style={{ marginTop: '0.25rem' }}>
                   <button
@@ -634,8 +706,19 @@ export default function CustomerAuth() {
                 onMouseLeave={(e) => !loading && (e.target.style.backgroundColor = 'var(--color-primary)')}
               >
                 {loading ? <Loader2 size={18} className="spin" /> : null}
-                <span>{loading ? 'Signing In...' : 'Sign In as Customer'}</span>
+                <span>
+                  {loading
+                    ? loadingElapsed >= 4
+                      ? `Connecting (${loadingElapsed}s)... Waking up server`
+                      : 'Signing In...'
+                    : 'Sign In as Customer'}
+                </span>
               </button>
+              {loading && loadingElapsed >= 5 && (
+                <div style={{ marginTop: '0.5rem', textAlign: 'center', fontSize: '0.785rem', color: 'var(--color-text-secondary)', lineHeight: 1.4 }}>
+                  Cloud servers may take up to 60 seconds to wake from standby on first request. Please keep this tab open.
+                </div>
+              )}
             </form>
           ) : (
             /* Sign Up Form */
@@ -758,6 +841,56 @@ export default function CustomerAuth() {
                 </div>
               </div>
 
+              {/* Phone Number Field */}
+              <div style={{ marginBottom: '1.125rem' }}>
+                <label
+                  htmlFor="customer-signup-phone"
+                  style={{
+                    display: 'block',
+                    fontSize: '0.8125rem',
+                    fontWeight: 600,
+                    marginBottom: '0.4rem',
+                    color: 'var(--color-text-primary)',
+                  }}
+                >
+                  Phone Number (10 digits)
+                </label>
+                <div style={{ position: 'relative' }}>
+                  <Phone
+                    size={16}
+                    style={{
+                      position: 'absolute',
+                      left: '0.875rem',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      color: 'var(--color-text-muted)',
+                    }}
+                  />
+                  <input
+                    id="customer-signup-phone"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    required
+                    value={signUpData.phoneNumber}
+                    onChange={(e) => setSignUpData({ ...signUpData, phoneNumber: e.target.value.replace(/\D/g, '').slice(0, 10) })}
+                    placeholder="9876543210"
+                    style={{
+                      width: '100%',
+                      padding: '0.75rem 0.875rem 0.75rem 2.5rem',
+                      borderRadius: '8px',
+                      border: '1px solid var(--color-border)',
+                      backgroundColor: 'var(--color-bg)',
+                      color: 'var(--color-text-primary)',
+                      fontSize: '0.875rem',
+                      outline: 'none',
+                    }}
+                    onFocus={(e) => (e.target.style.borderColor = 'var(--color-primary)')}
+                    onBlur={(e) => (e.target.style.borderColor = 'var(--color-border)')}
+                  />
+                </div>
+              </div>
+
               <div style={{ marginBottom: '1.125rem' }}>
                 <label
                   htmlFor="customer-signup-password"
@@ -769,7 +902,7 @@ export default function CustomerAuth() {
                     color: 'var(--color-text-primary)',
                   }}
                 >
-                  Password (min 8 characters)
+                  Password
                 </label>
                 <div style={{ position: 'relative' }}>
                   <Lock
@@ -819,6 +952,67 @@ export default function CustomerAuth() {
                   >
                     {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
+                </div>
+
+                {/* Password Criteria Checklist */}
+                <div
+                  style={{
+                    marginTop: '0.5rem',
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: '0.35rem 0.5rem',
+                    fontSize: '0.72rem',
+                    fontFamily: 'var(--font-sans)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                      color: signUpData.password.length >= 8 ? '#00C982' : 'var(--color-text-muted)',
+                      transition: 'color 0.15s ease',
+                    }}
+                  >
+                    <Check size={12} strokeWidth={signUpData.password.length >= 8 ? 3 : 2} />
+                    <span>8+ characters</span>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                      color: /[A-Z]/.test(signUpData.password) ? '#00C982' : 'var(--color-text-muted)',
+                      transition: 'color 0.15s ease',
+                    }}
+                  >
+                    <Check size={12} strokeWidth={/[A-Z]/.test(signUpData.password) ? 3 : 2} />
+                    <span>1 uppercase (A-Z)</span>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                      color: /[0-9]/.test(signUpData.password) ? '#00C982' : 'var(--color-text-muted)',
+                      transition: 'color 0.15s ease',
+                    }}
+                  >
+                    <Check size={12} strokeWidth={/[0-9]/.test(signUpData.password) ? 3 : 2} />
+                    <span>1 number (0-9)</span>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                      color: /[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?`~]/.test(signUpData.password) ? '#00C982' : 'var(--color-text-muted)',
+                      transition: 'color 0.15s ease',
+                    }}
+                  >
+                    <Check size={12} strokeWidth={/[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?`~]/.test(signUpData.password) ? 3 : 2} />
+                    <span>1 special (@, #, $, etc.)</span>
+                  </div>
                 </div>
               </div>
 
@@ -927,8 +1121,19 @@ export default function CustomerAuth() {
                 onMouseLeave={(e) => !loading && (e.target.style.backgroundColor = 'var(--color-primary)')}
               >
                 {loading ? <Loader2 size={18} className="spin" /> : null}
-                <span>{loading ? 'Creating Account...' : 'Create Customer Account'}</span>
+                <span>
+                  {loading
+                    ? loadingElapsed >= 4
+                      ? `Creating Account (${loadingElapsed}s)... Waking up server`
+                      : 'Creating Account...'
+                    : 'Create Customer Account'}
+                </span>
               </button>
+              {loading && loadingElapsed >= 5 && (
+                <div style={{ marginTop: '0.5rem', textAlign: 'center', fontSize: '0.785rem', color: 'var(--color-text-secondary)', lineHeight: 1.4 }}>
+                  Cloud servers may take up to 60 seconds to wake from standby on first request. Please keep this tab open.
+                </div>
+              )}
             </form>
           )}
 

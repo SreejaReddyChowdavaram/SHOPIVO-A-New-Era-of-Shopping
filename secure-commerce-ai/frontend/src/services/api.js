@@ -64,7 +64,7 @@ const api = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
-  timeout: 60000,  // 60 seconds — allows adequate buffer for cloud backend cold starts (Render free tier)
+  timeout: 90000,  // 90 seconds — provides sufficient window for cold-start container initialization on Render free tier
 })
 
 // ─── Request Interceptor ─────────────────────────────────────

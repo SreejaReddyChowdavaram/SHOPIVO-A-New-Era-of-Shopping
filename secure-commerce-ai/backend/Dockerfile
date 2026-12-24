@@ -1,7 +1,7 @@
 # ==============================================================================
 # SHOPIVO Backend — Production Multi-Stage Dockerfile for Render
 # Runtime: Java 21 LTS (Eclipse Temurin)
-# Framework: Spring Boot 3.4.3
+# Framework: Spring Boot 3.5.16
 # ==============================================================================
 
 # ------------------------------------------------------------------------------

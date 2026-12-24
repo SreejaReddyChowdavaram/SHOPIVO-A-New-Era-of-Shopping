@@ -23,6 +23,7 @@ import {
   Package, ShoppingBag, CreditCard, Archive,
   Star, FileBarChart, BarChart2,
   User, Boxes, RotateCcw,
+  ShieldAlert, SearchCheck, Gauge, BrainCircuit, Network,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useSelector, useDispatch } from 'react-redux'
@@ -62,6 +63,16 @@ const ADMIN_NAV = [
       { label: 'Refunds',    icon: RotateCcw,  path: ROUTES.ADMIN_REFUNDS },
       { label: 'Inventory',  icon: Boxes,      path: ROUTES.ADMIN_INVENTORY },
       { label: 'Reviews',    icon: Star,       path: ROUTES.ADMIN_REVIEWS },
+    ],
+  },
+  {
+    group: 'Security & Fraud',
+    items: [
+      { label: 'Fraud Alerts',  icon: ShieldAlert,  path: ROUTES.ADMIN_FRAUD_ALERTS },
+      { label: 'Investigation', icon: SearchCheck,  path: ROUTES.ADMIN_FRAUD_INVESTIGATION },
+      { label: 'Trust Scores',  icon: Gauge,        path: ROUTES.ADMIN_TRUST_SCORES },
+      { label: 'Intelligence & ML', icon: BrainCircuit, path: ROUTES.ADMIN_FRAUD_INTELLIGENCE },
+      { label: 'Fraud Network', icon: Network,      path: ROUTES.ADMIN_FRAUD_NETWORK },
     ],
   },
 ]

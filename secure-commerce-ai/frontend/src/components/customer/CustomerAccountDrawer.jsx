@@ -338,12 +338,14 @@ const CustomerAccountDrawer = ({ isOpen, onClose, unreadNotifications = 0 }) => 
           {CUSTOMER_NAV_SECTIONS.map((section) => (
             <div key={section.title} style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
               <div
+                className="customer-sidebar-group-title"
                 style={{
                   padding: '0.35rem 0.75rem',
-                  fontSize: '0.7rem',
-                  fontWeight: '700',
+                  fontSize: '10.5px',
+                  fontWeight: '600',
                   textTransform: 'uppercase',
-                  letterSpacing: '0.08em',
+                  letterSpacing: '0.1em',
+                  fontFamily: 'var(--font-mono)',
                   color: 'var(--color-sidebar-text-secondary, var(--color-text-muted))',
                 }}
               >
@@ -353,10 +355,6 @@ const CustomerAccountDrawer = ({ isOpen, onClose, unreadNotifications = 0 }) => 
               {section.items.map((item) => {
                 const Icon = item.icon
                 const isActive = isNavItemActive(item.path, location.pathname, allCustomerPaths)
-                
-                let badgeCount = 0
-                if (item.badgeKey === 'cart') badgeCount = cartCount
-                if (item.badgeKey === 'notifications') badgeCount = unreadNotifications
 
                 return (
                   <NavLink
@@ -371,8 +369,10 @@ const CustomerAccountDrawer = ({ isOpen, onClose, unreadNotifications = 0 }) => 
                       padding: '0.7rem 0.85rem',
                       borderRadius: 'var(--radius-md)',
                       minHeight: '44px',
-                      fontSize: '0.875rem',
+                      fontSize: '14px',
                       fontWeight: isActive ? '600' : '500',
+                      fontFamily: 'var(--font-sans)',
+                      letterSpacing: '0.01em',
                       color: isActive ? 'var(--color-sidebar-active-text, #FFFFFF)' : 'var(--color-sidebar-text-primary, var(--color-text-primary))',
                       backgroundColor: isActive ? 'var(--color-sidebar-active-bg, var(--color-primary))' : 'transparent',
                       borderLeft: 'none',
@@ -399,27 +399,6 @@ const CustomerAccountDrawer = ({ isOpen, onClose, unreadNotifications = 0 }) => 
                       style={{ flexShrink: 0 }}
                     />
                     <span style={{ flex: 1, color: isActive ? 'var(--color-sidebar-active-text, #FFFFFF)' : 'inherit' }}>{item.label}</span>
-
-                    {badgeCount > 0 && (
-                      <span
-                        style={{
-                          backgroundColor: isActive ? 'rgba(255, 255, 255, 0.22)' : 'var(--color-sidebar-active-bg, var(--color-primary))',
-                          color: 'var(--color-sidebar-active-text, #FFFFFF)',
-                          fontSize: '0.65rem',
-                          fontWeight: '800',
-                          borderRadius: 'var(--radius-full)',
-                          padding: '0.1rem 0.45rem',
-                          minWidth: '18px',
-                          height: '18px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          lineHeight: 1,
-                        }}
-                      >
-                        {badgeCount > 99 ? '99+' : badgeCount}
-                      </span>
-                    )}
                   </NavLink>
                 )
               })}

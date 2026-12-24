@@ -35,6 +35,7 @@ public class UserResponse {
     private String email;
     private String firstName;
     private String lastName;
+    private String phoneNumber;
     private String role;
     private boolean enabled;
     private String authProvider;
@@ -52,6 +53,7 @@ public class UserResponse {
                 .email(user.getEmail())
                 .firstName(user.getFirstName())
                 .lastName(user.getLastName())
+                .phoneNumber(user.getPhoneNumber())
                 .role(user.getRole().name())
                 .enabled(user.isEnabled())
                 .authProvider(user.getAuthProvider() != null ? user.getAuthProvider().name() : "LOCAL")

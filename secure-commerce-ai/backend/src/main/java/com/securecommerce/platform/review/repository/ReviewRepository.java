@@ -20,6 +20,13 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
     @Query("SELECT r FROM Review r " +
            "JOIN FETCH r.product p " +
            "JOIN FETCH r.customer c " +
+           "WHERE c.id = :customerId " +
+           "ORDER BY r.createdAt DESC")
+    List<Review> findByCustomerIdOrderByCreatedAtDesc(@Param("customerId") Long customerId);
+
+    @Query("SELECT r FROM Review r " +
+           "JOIN FETCH r.product p " +
+           "JOIN FETCH r.customer c " +
            "WHERE c.id = :customerId AND p.id = :productId")
     Optional<Review> findByCustomerIdAndProductId(@Param("customerId") Long customerId, @Param("productId") Long productId);
 
@@ -31,6 +38,10 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
 
     @Query("SELECT COALESCE(AVG(CAST(r.rating AS double)), 0.0) FROM Review r WHERE r.product.id = :productId")
     Double getAverageRatingByProductId(@Param("productId") Long productId);
+
+    @Query("SELECT r.product.id, COALESCE(AVG(CAST(r.rating AS double)), 0.0), COUNT(r) " +
+           "FROM Review r WHERE r.product.id IN :productIds GROUP BY r.product.id")
+    List<Object[]> getRatingSummariesForProductIds(@Param("productIds") List<Long> productIds);
 
     @Query("SELECT r FROM Review r " +
            "JOIN FETCH r.product p " +

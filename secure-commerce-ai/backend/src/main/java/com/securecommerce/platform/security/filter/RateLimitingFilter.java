@@ -15,6 +15,7 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.UrlPathHelper;
 
 import java.io.IOException;
 import java.util.Map;
@@ -66,6 +67,13 @@ public class RateLimitingFilter extends OncePerRequestFilter {
                     handleRateLimitExceeded(response, clientIp, "register", result.getRetryAfterSeconds());
                     return;
                 }
+            } else if (isPasswordResetEndpoint(request) && isClientIpAttributable(request)) {
+                String clientIp = resolveClientIp(request);
+                RateLimitResult result = rateLimiterService.checkPasswordResetLimit(clientIp);
+                if (!result.isAllowed()) {
+                    handleRateLimitExceeded(response, clientIp, "password reset", result.getRetryAfterSeconds());
+                    return;
+                }
             }
         }
 
@@ -75,6 +83,19 @@ public class RateLimitingFilter extends OncePerRequestFilter {
     private boolean isAuthEndpoint(String path, String authPath) {
         String normalized = (path.endsWith("/") && path.length() > 1) ? path.substring(0, path.length() - 1) : path;
         return normalized.equals(authPath) || normalized.equals("/api" + authPath);
+    }
+
+    /** Matches the decoded path, as the dispatcher does, so an encoded character cannot skip the limit. */
+    private boolean isPasswordResetEndpoint(HttpServletRequest request) {
+        return UrlPathHelper.defaultInstance.getPathWithinApplication(request).startsWith("/auth/forgot-password/");
+    }
+
+    /**
+     * Behind a proxy that is not configured as trusted, every client shares the proxy's address. A limit
+     * on that address would lock everybody out at once, so the per-account limits apply alone.
+     */
+    private boolean isClientIpAttributable(HttpServletRequest request) {
+        return rateLimiterService.isTrustedProxyEnabled() || request.getHeader("X-Forwarded-For") == null;
     }
 
     private void handleRateLimitExceeded(

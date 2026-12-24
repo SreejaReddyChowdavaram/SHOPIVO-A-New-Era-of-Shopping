@@ -1,14 +1,10 @@
 /**
- * Inventory.jsx — Seller Stock Management
+ * Inventory.jsx — Seller Stock Management & Advanced Inventory Movement Audit
  * Route: /seller/inventory
  * Layout: SellerLayout
  *
- * Allows sellers to view and update stock quantities for all their products.
- * Uses PATCH /seller/products/{id}/stock — stock-only edits do NOT reset
- * the product status to PENDING.
- *
- * Low-stock threshold: < 5 units (shown with orange warning indicator)
- * Out-of-stock: 0 units (shown with red indicator, product hidden from buyers)
+ * Allows sellers to view and update stock quantities, perform atomic batch stock updates,
+ * and inspect immutable stock movement audit history.
  */
 
 import { useState, useEffect, useMemo } from 'react'
@@ -26,8 +22,14 @@ import {
   CheckCircle2,
   Boxes,
   AlertTriangle,
+  History,
+  Layers,
+  Save,
+  Clock,
+  ArrowRight
 } from 'lucide-react'
 import { getSellerProducts, updateProductStock } from '@/services/productService'
+import { getSellerInventoryHistory, batchUpdateStock } from '@/services/inventoryService'
 import { ROUTES } from '@/constants/routes'
 
 // Stock badges
@@ -45,6 +47,14 @@ const getStockStatus = (qty) => {
   return 'OK'
 }
 
+const EVENT_TYPE_BADGES = {
+  SALE_DEDUCTION: { label: 'Sale Deduction', color: '#ea580c', bg: '#ffedd5' },
+  CANCELLATION_RESTORE: { label: 'Cancellation Restock', color: '#15803d', bg: '#dcfce7' },
+  RETURN_RESTORE: { label: 'Return Restock', color: '#0284c7', bg: '#e0f2fe' },
+  BATCH_UPDATE: { label: 'Batch Update', color: '#7c3aed', bg: '#f3e8ff' },
+  MANUAL_ADJUSTMENT: { label: 'Manual Adjustment', color: '#4b5563', bg: '#f3f4f6' }
+}
+
 const Inventory = () => {
   const [products, setProducts]           = useState([])
   const [loading, setLoading]             = useState(true)
@@ -53,6 +63,17 @@ const Inventory = () => {
 
   // Inline-edit state: productId → { value, saving, error }
   const [editState, setEditState] = useState({})
+
+  // Batch Update State
+  const [batchMode, setBatchMode] = useState(false)
+  const [batchDrafts, setBatchDrafts] = useState({})
+  const [batchSaving, setBatchSaving] = useState(false)
+  const [batchSuccessMsg, setBatchSuccessMsg] = useState(null)
+
+  // Audit History Modal State
+  const [historyModalOpen, setHistoryModalOpen] = useState(false)
+  const [historyEvents, setHistoryEvents] = useState([])
+  const [historyLoading, setHistoryLoading] = useState(false)
 
   const fetchData = async () => {
     setLoading(true)
@@ -105,7 +126,7 @@ const Inventory = () => {
     })
   }
 
-  // Save stock update
+  // Save single stock update
   const saveStock = async (product) => {
     const state = editState[product.id]
     if (!state) return
@@ -126,7 +147,6 @@ const Inventory = () => {
 
     try {
       const updated = await updateProductStock(product.id, newQty)
-      // Update the local products list
       setProducts((prev) =>
         prev.map((p) => (p.id === product.id ? { ...p, stockQuantity: updated.stockQuantity } : p))
       )
@@ -140,6 +160,76 @@ const Inventory = () => {
           error: err.message || 'Failed to update stock',
         },
       }))
+    }
+  }
+
+  // Batch Mode Handlers
+  const toggleBatchMode = () => {
+    if (!batchMode) {
+      const initial = {}
+      products.forEach((p) => { initial[p.id] = p.stockQuantity })
+      setBatchDrafts(initial)
+      setBatchMode(true)
+    } else {
+      setBatchMode(false)
+      setBatchDrafts({})
+    }
+  }
+
+  const handleBatchDraftChange = (productId, val) => {
+    const num = parseInt(val, 10)
+    setBatchDrafts((prev) => ({
+      ...prev,
+      [productId]: isNaN(num) ? 0 : Math.max(0, num)
+    }))
+  }
+
+  const saveBatchUpdates = async () => {
+    setBatchSaving(true)
+    setBatchSuccessMsg(null)
+    setError(null)
+    try {
+      const itemsToUpdate = []
+      products.forEach((p) => {
+        const draft = batchDrafts[p.id]
+        if (draft !== undefined && draft !== p.stockQuantity) {
+          itemsToUpdate.push({
+            productId: p.id,
+            newQuantity: draft,
+            reason: 'Seller batch inventory adjustment'
+          })
+        }
+      })
+
+      if (itemsToUpdate.length === 0) {
+        setBatchMode(false)
+        setBatchSaving(false)
+        return
+      }
+
+      const res = await batchUpdateStock(itemsToUpdate)
+      setBatchSuccessMsg(`Successfully updated stock for ${res.updatedCount} products in atomic batch.`)
+      setBatchMode(false)
+      await fetchData()
+      setTimeout(() => setBatchSuccessMsg(null), 4000)
+    } catch (err) {
+      setError(err?.message || 'Failed to execute batch stock update')
+    } finally {
+      setBatchSaving(false)
+    }
+  }
+
+  // Movement History Handlers
+  const openHistoryModal = async () => {
+    setHistoryModalOpen(true)
+    setHistoryLoading(true)
+    try {
+      const res = await getSellerInventoryHistory({ page: 0, size: 30 })
+      setHistoryEvents(res?.content || [])
+    } catch (err) {
+      setError(err?.message || 'Failed to load stock movement history')
+    } finally {
+      setHistoryLoading(false)
     }
   }
 
@@ -161,20 +251,82 @@ const Inventory = () => {
       }}>
         <div>
           <h1 style={{ fontSize: '1.35rem', fontWeight: '800', color: 'var(--color-text-primary)', margin: 0 }}>
-            Stock Management
+            Stock Management & Movement History
           </h1>
           <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.8125rem', marginTop: '0.25rem', margin: 0 }}>
-            Update stock levels for your products. Adjusting stock does not trigger admin re-review.
+            Concurrency-safe stock reservation, bulk updates, and immutable audit trails.
           </p>
         </div>
-        <Link
-          to={ROUTES.SELLER_ADD_PRODUCT}
-          className="btn btn-primary"
-          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem 1.1rem', fontSize: '0.85rem', fontWeight: '600' }}
-        >
-          + Add Product
-        </Link>
+        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            onClick={openHistoryModal}
+            className="btn btn-secondary"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', padding: '0.5rem 0.9rem', fontSize: '0.85rem' }}
+          >
+            <History size={16} /> Audit Trail
+          </button>
+          <button
+            onClick={toggleBatchMode}
+            className={batchMode ? 'btn btn-primary' : 'btn btn-secondary'}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', padding: '0.5rem 0.9rem', fontSize: '0.85rem' }}
+          >
+            <Layers size={16} /> {batchMode ? 'Cancel Batch' : 'Batch Update'}
+          </button>
+          <Link
+            to={ROUTES.SELLER_ADD_PRODUCT}
+            className="btn btn-primary"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem 1.1rem', fontSize: '0.85rem', fontWeight: '600' }}
+          >
+            + Add Product
+          </Link>
+        </div>
       </div>
+
+      {/* Batch Mode Alert Bar */}
+      {batchMode && (
+        <div style={{
+          padding: '1rem 1.25rem',
+          background: 'var(--color-primary-subtle, rgba(59, 130, 246, 0.08))',
+          border: '1px solid var(--color-primary)',
+          borderRadius: 'var(--radius-sm)',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '1rem'
+        }}>
+          <div>
+            <strong style={{ color: 'var(--color-primary)' }}>Batch Stock Editing Active</strong>
+            <p style={{ margin: '0.2rem 0 0', fontSize: '0.825rem', color: 'var(--color-text-secondary)' }}>
+              Modify quantities directly in the table below and click Save All Changes to persist atomically.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <button
+              onClick={toggleBatchMode}
+              className="btn btn-secondary"
+              style={{ fontSize: '0.85rem' }}
+            >
+              Cancel
+            </button>
+            <button
+              onClick={saveBatchUpdates}
+              disabled={batchSaving}
+              className="btn btn-primary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem' }}
+            >
+              {batchSaving ? <Loader2 size={15} className="spin" /> : <Save size={15} />}
+              Save All Changes
+            </button>
+          </div>
+        </div>
+      )}
+
+      {batchSuccessMsg && (
+        <div style={{ padding: '0.75rem 1rem', background: '#dcfce7', color: '#15803d', borderRadius: '8px', fontSize: '0.9rem' }}>
+          {batchSuccessMsg}
+        </div>
+      )}
 
       {/* ── Loading / Error ── */}
       {loading ? (
@@ -190,7 +342,7 @@ const Inventory = () => {
           gap: '0.75rem',
           color: 'var(--color-text-secondary)',
         }}>
-          <Loader2 size={28} className="animate-spin" color="var(--color-primary)" />
+          <Loader2 size={28} className="spin" color="var(--color-primary)" />
           <p style={{ margin: 0, fontSize: '0.875rem' }}>Loading your inventory...</p>
         </div>
       ) : error ? (
@@ -198,53 +350,65 @@ const Inventory = () => {
           backgroundColor: 'rgba(239, 68, 68, 0.06)',
           border: '1px solid rgba(239, 68, 68, 0.3)',
           borderRadius: 'var(--radius-sm)',
-          padding: '2rem',
-          textAlign: 'center',
+          padding: '1.25rem 1.5rem',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '0.75rem',
           color: 'var(--color-danger)',
         }}>
-          <AlertCircle size={28} style={{ margin: '0 auto 0.5rem' }} />
-          <p style={{ fontWeight: '600', marginBottom: '1rem', fontSize: '0.875rem' }}>{error}</p>
-          <button className="btn btn-secondary" onClick={fetchData} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem' }}>
-            <RotateCcw size={14} /> Retry
+          <AlertCircle size={20} style={{ flexShrink: 0 }} />
+          <span style={{ fontSize: '0.875rem' }}>{error}</span>
+          <button
+            onClick={fetchData}
+            className="btn btn-secondary"
+            style={{ marginLeft: 'auto', padding: '0.35rem 0.75rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+          >
+            <RotateCcw size={13} /> Retry
           </button>
         </div>
       ) : (
         <>
-          {/* ── Summary Cards ── */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
+          {/* ── Stat Summary Cards ── */}
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+            gap: '1rem',
+          }}>
             {[
-              { label: 'Total SKUs',     value: summary.total,      icon: Boxes,        iconBg: 'rgba(4, 219, 126, 0.12)', iconColor: 'var(--color-primary)',   valueColor: 'var(--color-text-primary)' },
-              { label: 'Healthy Stock',  value: summary.healthy,    icon: CheckCircle2, iconBg: 'rgba(34,197,94,0.1)',   iconColor: 'var(--color-success)',   valueColor: 'var(--color-success)' },
-              { label: 'Low Stock',      value: summary.lowStock,   icon: AlertTriangle,iconBg: 'rgba(234,179,8,0.1)',   iconColor: 'var(--color-warning)',   valueColor: 'var(--color-warning)' },
-              { label: 'Out of Stock',   value: summary.outOfStock, icon: AlertCircle,  iconBg: 'rgba(239,68,68,0.1)',   iconColor: 'var(--color-danger)',    valueColor: 'var(--color-danger)' },
-            ].map((card) => {
-              const Icon = card.icon
+              { label: 'Total Catalog', count: summary.total, icon: Boxes, color: 'var(--color-text-primary)' },
+              { label: 'Healthy Stock', count: summary.healthy, icon: CheckCircle2, color: 'var(--color-success)' },
+              { label: 'Low Stock (< 5)', count: summary.lowStock, icon: AlertTriangle, color: 'var(--color-warning)' },
+              { label: 'Out of Stock', count: summary.outOfStock, icon: AlertCircle, color: 'var(--color-danger)' },
+            ].map((stat, i) => {
+              const Icon = stat.icon
               return (
-                <div key={card.label} style={{
-                  backgroundColor: 'var(--color-surface)',
-                  border: '1px solid var(--color-border)',
-                  borderRadius: 'var(--radius-sm)',
-                  padding: '1.1rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.875rem',
-                  boxShadow: 'var(--shadow-sm)',
-                }}>
-                  <div style={{
-                    width: '42px', height: '42px',
+                <div
+                  key={i}
+                  style={{
+                    backgroundColor: 'var(--color-surface)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: 'var(--radius-sm)',
-                    backgroundColor: card.iconBg,
-                    color: card.iconColor,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                    padding: '1rem 1.25rem',
+                    boxShadow: 'var(--shadow-sm)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '1rem',
+                  }}
+                >
+                  <div style={{
+                    width: '40px', height: '40px', borderRadius: 'var(--radius-xs)',
+                    backgroundColor: 'var(--color-surface-raised)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    flexShrink: 0,
                   }}>
-                    <Icon size={20} />
+                    <Icon size={20} color={stat.color} />
                   </div>
                   <div>
-                    <p style={{ fontSize: '0.7rem', color: 'var(--color-text-secondary)', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.04em', margin: 0 }}>
-                      {card.label}
+                    <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-secondary)', fontWeight: '500' }}>
+                      {stat.label}
                     </p>
-                    <p style={{ fontSize: '1.4rem', fontWeight: '800', color: card.valueColor, margin: 0, lineHeight: 1.2 }}>
-                      {card.value}
+                    <p style={{ margin: '0.1rem 0 0', fontSize: '1.4rem', fontWeight: '800', color: stat.color }}>
+                      {stat.count}
                     </p>
                   </div>
                 </div>
@@ -313,7 +477,9 @@ const Inventory = () => {
                       <th style={{ padding: '0.875rem 1rem' }}>Status</th>
                       <th style={{ padding: '0.875rem 1rem' }}>Current Stock</th>
                       <th style={{ padding: '0.875rem 1rem' }}>Stock Health</th>
-                      <th style={{ padding: '0.875rem 1.25rem', textAlign: 'right' }}>Update Stock</th>
+                      <th style={{ padding: '0.875rem 1.25rem', textAlign: 'right' }}>
+                        {batchMode ? 'Batch Quantity' : 'Update Stock'}
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -325,8 +491,6 @@ const Inventory = () => {
                         <tr
                           key={p.id}
                           style={{ borderBottom: '1px solid var(--color-border)', transition: 'background 0.1s' }}
-                          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--color-surface-raised)')}
-                          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                         >
                           {/* Product info */}
                           <td style={{ padding: '0.875rem 1.25rem', verticalAlign: 'middle' }}>
@@ -428,9 +592,26 @@ const Inventory = () => {
                             </span>
                           </td>
 
-                          {/* Inline stock edit */}
+                          {/* Stock edit / Batch input */}
                           <td style={{ padding: '0.875rem 1.25rem', verticalAlign: 'middle', textAlign: 'right' }}>
-                            {editing ? (
+                            {batchMode ? (
+                              <input
+                                type="number"
+                                min="0"
+                                value={batchDrafts[p.id] ?? p.stockQuantity}
+                                onChange={(e) => handleBatchDraftChange(p.id, e.target.value)}
+                                style={{
+                                  width: '80px',
+                                  padding: '0.3rem 0.5rem',
+                                  fontSize: '0.85rem',
+                                  textAlign: 'center',
+                                  borderRadius: '6px',
+                                  border: '1px solid var(--color-border)',
+                                  background: 'var(--color-bg-card)',
+                                  color: 'var(--color-text-primary)'
+                                }}
+                              />
+                            ) : editing ? (
                               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '0.4rem', flexWrap: 'wrap' }}>
                                 <input
                                   type="number"
@@ -466,7 +647,7 @@ const Inventory = () => {
                                   title="Save"
                                 >
                                   {editing.saving
-                                    ? <Loader2 size={13} className="animate-spin" />
+                                    ? <Loader2 size={13} className="spin" />
                                     : <Check size={13} />
                                   }
                                 </button>
@@ -505,8 +686,117 @@ const Inventory = () => {
               </div>
             </div>
           )}
-
         </>
+      )}
+
+      {/* Movement History / Audit Trail Modal */}
+      {historyModalOpen && (
+        <div style={{
+          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+          background: 'rgba(0,0,0,0.5)', zIndex: 1000,
+          display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem'
+        }}>
+          <div className="card" style={{ maxWidth: '800px', width: '100%', maxHeight: '85vh', overflow: 'hidden', display: 'flex', flexDirection: 'column', padding: 0 }}>
+            {/* Modal Header */}
+            <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <History size={20} style={{ color: 'var(--color-primary)' }} />
+                <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: '700' }}>
+                  Inventory Movement Audit Trail
+                </h3>
+              </div>
+              <button
+                onClick={() => setHistoryModalOpen(false)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-secondary)' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div style={{ padding: '1.25rem 1.5rem', overflowY: 'auto', flex: 1 }}>
+              {historyLoading ? (
+                <div style={{ textAlign: 'center', padding: '3rem' }}>
+                  <Loader2 size={24} className="spin" style={{ margin: '0 auto', color: 'var(--color-primary)' }} />
+                  <p style={{ marginTop: '0.5rem', color: 'var(--color-text-secondary)', fontSize: '0.85rem' }}>
+                    Loading audit trail...
+                  </p>
+                </div>
+              ) : historyEvents.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '3rem' }}>
+                  <Clock size={32} style={{ color: 'var(--color-text-disabled)', margin: '0 auto 0.5rem' }} />
+                  <p style={{ fontWeight: '600', color: 'var(--color-text-primary)' }}>No inventory movements logged</p>
+                  <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.85rem' }}>Recent sales, returns, and adjustments will appear here automatically.</p>
+                </div>
+              ) : (
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--color-border)', textAlign: 'left', color: 'var(--color-text-secondary)' }}>
+                      <th style={{ padding: '0.5rem' }}>Product</th>
+                      <th style={{ padding: '0.5rem' }}>Movement Type</th>
+                      <th style={{ padding: '0.5rem' }}>Stock Change</th>
+                      <th style={{ padding: '0.5rem' }}>Reference</th>
+                      <th style={{ padding: '0.5rem' }}>Timestamp</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {historyEvents.map((ev) => {
+                      const typeBadge = EVENT_TYPE_BADGES[ev.eventType] || EVENT_TYPE_BADGES.MANUAL_ADJUSTMENT
+                      const deltaPositive = ev.quantityChange > 0
+                      return (
+                        <tr key={ev.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
+                          <td style={{ padding: '0.65rem 0.5rem', fontWeight: '600' }}>
+                            {ev.productName || `#${ev.productId}`}
+                          </td>
+                          <td style={{ padding: '0.65rem 0.5rem' }}>
+                            <span style={{
+                              padding: '0.15rem 0.5rem',
+                              borderRadius: '4px',
+                              fontSize: '0.72rem',
+                              fontWeight: '700',
+                              background: typeBadge.bg,
+                              color: typeBadge.color
+                            }}>
+                              {typeBadge.label}
+                            </span>
+                          </td>
+                          <td style={{ padding: '0.65rem 0.5rem' }}>
+                            <span style={{
+                              fontWeight: '700',
+                              color: deltaPositive ? '#15803d' : '#ea580c'
+                            }}>
+                              {deltaPositive ? `+${ev.quantityChange}` : ev.quantityChange}
+                            </span>
+                            <span style={{ fontSize: '0.75rem', color: 'var(--color-text-disabled)', marginLeft: '0.3rem' }}>
+                              ({ev.previousStock} → {ev.newStock})
+                            </span>
+                          </td>
+                          <td style={{ padding: '0.65rem 0.5rem', fontSize: '0.8rem', color: 'var(--color-text-secondary)' }}>
+                            {ev.referenceId || 'Manual'}
+                          </td>
+                          <td style={{ padding: '0.65rem 0.5rem', fontSize: '0.78rem', color: 'var(--color-text-disabled)' }}>
+                            {ev.createdAt ? new Date(ev.createdAt).toLocaleString() : ''}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div style={{ padding: '0.75rem 1.5rem', borderTop: '1px solid var(--color-border)', display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                onClick={() => setHistoryModalOpen(false)}
+                className="btn btn-secondary"
+                style={{ fontSize: '0.85rem' }}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )

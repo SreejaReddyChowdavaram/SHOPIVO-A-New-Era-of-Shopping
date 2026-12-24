@@ -26,6 +26,7 @@ public class MockPaymentGatewayService implements PaymentGatewayService {
 
     private final Map<String, GatewayPaymentDetails> customPayments = new ConcurrentHashMap<>();
     private final Map<String, Long> orderAmounts = new ConcurrentHashMap<>();
+    private final Map<String, String> paymentOrders = new ConcurrentHashMap<>();
     private final Map<String, GatewayQrCodeResponse> customQrCodes = new ConcurrentHashMap<>();
     private final Map<String, GatewayRefundResponse> customRefunds = new ConcurrentHashMap<>();
     private final Map<String, GatewayRefundResponse> refundsByReceipt = new ConcurrentHashMap<>();
@@ -55,6 +56,7 @@ public class MockPaymentGatewayService implements PaymentGatewayService {
     public void clearMockData() {
         customPayments.clear();
         orderAmounts.clear();
+        paymentOrders.clear();
         customQrCodes.clear();
         customRefunds.clear();
         refundsByReceipt.clear();
@@ -88,7 +90,12 @@ public class MockPaymentGatewayService implements PaymentGatewayService {
         try {
             String payload = orderId + "|" + paymentId;
             String expected = RazorpayPaymentGatewayService.calculateHmacSha256(payload, TEST_SECRET);
-            return expected.equalsIgnoreCase(signature) || "valid_test_signature".equalsIgnoreCase(signature);
+            boolean valid = expected.equalsIgnoreCase(signature) || "valid_test_signature".equalsIgnoreCase(signature);
+            if (valid) {
+                // Like the real gateway, report the order and amount of a payment when it is fetched
+                paymentOrders.put(paymentId, orderId);
+            }
+            return valid;
         } catch (Exception e) {
             return false;
         }
@@ -156,6 +163,8 @@ public class MockPaymentGatewayService implements PaymentGatewayService {
         // Default successful payment
         return GatewayPaymentDetails.builder()
                 .paymentId(paymentId)
+                .orderId(paymentOrders.get(paymentId))
+                .amountInPaise(orderAmounts.get(paymentOrders.getOrDefault(paymentId, "")))
                 .currency("INR")
                 .status("captured")
                 .method("upi")
@@ -185,11 +194,11 @@ public class MockPaymentGatewayService implements PaymentGatewayService {
     public GatewayRefundResponse refundPayment(String paymentId, BigDecimal amount, String reason, String receipt) {
         refundCallCount++;
 
-        if ("pay_fail_refund".equalsIgnoreCase(paymentId)) {
+        if (paymentId != null && paymentId.contains("fail_refund")) {
             throw new RuntimeException("Simulated gateway refund failure");
         }
 
-        if ("pay_timeout_refund".equalsIgnoreCase(paymentId)) {
+        if (paymentId != null && paymentId.contains("timeout")) {
             throw new RuntimeException("Simulated gateway connection timeout during refund submission");
         }
 
@@ -200,7 +209,7 @@ public class MockPaymentGatewayService implements PaymentGatewayService {
 
         String refundId = "rfnd_test_" + UUID.randomUUID().toString().substring(0, 14);
         long amountInPaise = amount.multiply(BigDecimal.valueOf(100)).longValue();
-        String status = "pay_processing_refund".equalsIgnoreCase(paymentId) ? "processing" : "processed";
+        String status = (paymentId != null && paymentId.contains("processing")) ? "processing" : "processed";
 
         GatewayRefundResponse resp = GatewayRefundResponse.builder()
                 .refundId(refundId)

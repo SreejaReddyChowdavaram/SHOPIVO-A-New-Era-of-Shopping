@@ -295,27 +295,14 @@ const Checkout = () => {
     await launchRazorpayStandardCheckout(orderId)
   }
 
-  // Handle completed payment from DynamicUpiQrModal
-  const handleCompletePaymentFromModal = async (result) => {
-    setSubmitting(true)
+  // The QR window calls this only after the backend itself reported SUCCESS,
+  // so there is nothing left to verify here (and no signature to verify with).
+  const handleCompletePaymentFromModal = (payment) => {
     setError(null)
     sessionStorage.removeItem('shopivo_active_qr_session')
-    try {
-      await verifyGatewayPayment({
-        orderId: result.orderId,
-        razorpayOrderId: result.razorpayOrderId,
-        razorpayPaymentId: result.razorpayPaymentId,
-        razorpaySignature: result.razorpaySignature,
-      })
-      setDevModalOrder(null)
-      dispatch(clearCartSummary())
-      navigate(`/customer/orders/${result.orderId}?payment=success`)
-    } catch (verifyErr) {
-      setError('Payment verification failed: ' + (verifyErr.response?.data?.message || verifyErr.message))
-      setDevModalOrder(null)
-    } finally {
-      setSubmitting(false)
-    }
+    setDevModalOrder(null)
+    dispatch(clearCartSummary())
+    navigate(`/customer/orders/${payment.orderId}?payment=success`)
   }
 
   // Handle Switch to COD for a pending order

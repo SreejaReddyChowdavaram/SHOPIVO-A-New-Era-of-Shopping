@@ -3,22 +3,19 @@
  * Pinned below top navbar (position: fixed; top: var(--customer-header-height); height: calc(100vh - var(--customer-header-height))).
  * Supports Expanded (250px) and Collapsed (68px) states.
  * Brand header and toggle button are permanently located in the fixed brand row above.
- * Displays only grouped navigation links, icons, and badge counters with clean independent scroll.
- * Customer identity and Sign Out are located in the top navbar.
+ * Clean, uncluttered navigation links and icons without sidebar badge numbers.
+ * Live badge counters are cleanly located on the top navbar.
  */
 
 import { NavLink, useLocation } from 'react-router-dom'
-import { useSelector } from 'react-redux'
-import { selectCartItemCount } from '@/store/cartSlice'
 import { CUSTOMER_NAV_SECTIONS, CUSTOMER_NAV_ITEMS } from './AccountNavigation'
 import { ROUTES } from '@/constants/routes'
 import { isNavItemActive } from '@/utils/navigation'
 
 const allCustomerPaths = CUSTOMER_NAV_ITEMS.map((i) => i.path)
 
-const AccountSidebar = ({ unreadNotifications = 0, isCollapsed = false }) => {
+const AccountSidebar = ({ isCollapsed = false }) => {
   const location = useLocation()
-  const cartCount = useSelector(selectCartItemCount) || 0
 
   return (
     <aside
@@ -52,12 +49,14 @@ const AccountSidebar = ({ unreadNotifications = 0, isCollapsed = false }) => {
               )
             ) : (
               <div
+                className="customer-sidebar-group-title"
                 style={{
                   padding: '0.35rem 0.65rem',
-                  fontSize: '0.6875rem',
-                  fontWeight: '700',
+                  fontSize: '10.5px',
+                  fontWeight: '600',
                   textTransform: 'uppercase',
-                  letterSpacing: '0.08em',
+                  letterSpacing: '0.1em',
+                  fontFamily: 'var(--font-mono)',
                   color: 'var(--color-sidebar-text-secondary, var(--color-text-muted))',
                 }}
               >
@@ -68,10 +67,6 @@ const AccountSidebar = ({ unreadNotifications = 0, isCollapsed = false }) => {
             {section.items.map((item) => {
               const Icon = item.icon
               const isActive = isNavItemActive(item.path, location.pathname, allCustomerPaths)
-
-              let badgeCount = 0
-              if (item.badgeKey === 'cart') badgeCount = cartCount
-              if (item.badgeKey === 'notifications') badgeCount = unreadNotifications
 
               return (
                 <NavLink
@@ -89,8 +84,10 @@ const AccountSidebar = ({ unreadNotifications = 0, isCollapsed = false }) => {
                     borderRadius: 'var(--radius-md, 0.75rem)',
                     minHeight: isCollapsed ? '44px' : '40px',
                     margin: isCollapsed ? '2px 4px' : '2px 0',
-                    fontSize: '0.84rem',
+                    fontSize: '14px',
                     fontWeight: isActive ? '600' : '500',
+                    fontFamily: 'var(--font-sans)',
+                    letterSpacing: '0.01em',
                     color: isActive ? 'var(--color-sidebar-active-text, #FFFFFF)' : 'var(--color-sidebar-text-primary, var(--color-text-primary))',
                     backgroundColor: isActive ? 'var(--color-sidebar-active-bg, var(--color-primary))' : 'transparent',
                     borderLeft: 'none',
@@ -119,58 +116,11 @@ const AccountSidebar = ({ unreadNotifications = 0, isCollapsed = false }) => {
                       color={isActive ? 'var(--color-sidebar-active-text, #FFFFFF)' : 'var(--color-sidebar-icon, var(--color-text-secondary))'}
                       style={{ flexShrink: 0, transition: 'color var(--transition-fast)' }}
                     />
-                    {isCollapsed && badgeCount > 0 && (
-                      <span
-                        style={{
-                          position: 'absolute',
-                          top: '-6px',
-                          right: '-8px',
-                          backgroundColor: 'var(--color-sidebar-active-bg, var(--color-primary))',
-                          color: '#FFFFFF',
-                          fontSize: '0.6rem',
-                          fontWeight: '800',
-                          borderRadius: 'var(--radius-full)',
-                          padding: '0 4px',
-                          minWidth: '15px',
-                          height: '15px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          lineHeight: 1,
-                          boxShadow: '0 1px 3px rgba(0,0,0,0.25)',
-                          border: '1.5px solid var(--color-surface)',
-                          zIndex: 2,
-                        }}
-                      >
-                        {badgeCount > 9 ? '9+' : badgeCount}
-                      </span>
-                    )}
                   </div>
 
                   {!isCollapsed && (
                     <span style={{ flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: isActive ? 'var(--color-sidebar-active-text, #FFFFFF)' : 'inherit' }}>
                       {item.label}
-                    </span>
-                  )}
-
-                  {!isCollapsed && badgeCount > 0 && (
-                    <span
-                      style={{
-                        backgroundColor: isActive ? 'rgba(255, 255, 255, 0.22)' : 'var(--color-sidebar-active-bg, var(--color-primary))',
-                        color: 'var(--color-sidebar-active-text, #FFFFFF)',
-                        fontSize: '0.65rem',
-                        fontWeight: '800',
-                        borderRadius: 'var(--radius-full)',
-                        padding: '0.1rem 0.45rem',
-                        minWidth: '18px',
-                        height: '18px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        lineHeight: 1,
-                      }}
-                    >
-                      {badgeCount > 99 ? '99+' : badgeCount}
                     </span>
                   )}
                 </NavLink>

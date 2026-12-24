@@ -28,6 +28,16 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
            "WHERE o.id = :orderId")
     Optional<Order> findByIdWithItems(@Param("orderId") Long orderId);
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT o FROM Order o WHERE o.id = :orderId")
+    Optional<Order> findByIdForUpdate(@Param("orderId") Long orderId);
+
+    /** Returns 0 if the order is no longer PENDING, for example because its payment has just been confirmed. */
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("UPDATE Order o SET o.status = com.securecommerce.platform.order.entity.OrderStatus.CANCELLED " +
+           "WHERE o.id = :orderId AND o.status = com.securecommerce.platform.order.entity.OrderStatus.PENDING")
+    int cancelIfPending(@Param("orderId") Long orderId);
+
     @Query("SELECT DISTINCT o FROM Order o " +
            "LEFT JOIN FETCH o.items i " +
            "LEFT JOIN FETCH i.product p " +
@@ -80,6 +90,10 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     long countByStatus(OrderStatus status);
 
     long countByCustomerId(Long customerId);
+
+    long countByCustomerIdAndCreatedAtAfter(Long customerId, java.time.Instant after);
+
+    List<Order> findByCustomerIdOrderByCreatedAtDesc(Long customerId);
 
     @Query("SELECT COALESCE(SUM(o.totalAmount), 0.0) FROM Order o WHERE o.status <> com.securecommerce.platform.order.entity.OrderStatus.CANCELLED")
     BigDecimal sumTotalOrderValue();

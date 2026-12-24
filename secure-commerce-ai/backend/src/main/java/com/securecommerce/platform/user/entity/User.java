@@ -57,6 +57,9 @@ public class User {
     @Column(name = "last_name", nullable = false, length = 100)
     private String lastName;
 
+    @Column(name = "phone_number", length = 30)
+    private String phoneNumber;
+
     /**
      * Role stored as a string (EnumType.STRING) in the database.
      * EnumType.ORDINAL (the default) is dangerous — if you reorder the enum,

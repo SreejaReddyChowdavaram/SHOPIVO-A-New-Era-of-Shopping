@@ -26,6 +26,11 @@ public interface UserEventRepository extends JpaRepository<UserEvent, Long> {
 
     List<UserEvent> findByReferenceTypeAndReferenceIdOrderByEventTimestampDesc(String referenceType, String referenceId);
 
+    @Query("SELECT e.referenceId FROM UserEvent e " +
+           "WHERE e.userId = :userId AND e.eventType = com.securecommerce.platform.event.entity.EventType.PRODUCT_VIEW " +
+           "ORDER BY e.eventTimestamp DESC")
+    List<String> findRecentProductViewIdsByUserId(@Param("userId") Long userId, org.springframework.data.domain.Pageable pageable);
+
     @Query("SELECT e FROM UserEvent e WHERE " +
            "(:userId IS NULL OR e.userId = :userId) AND " +
            "(:eventType IS NULL OR e.eventType = :eventType) AND " +

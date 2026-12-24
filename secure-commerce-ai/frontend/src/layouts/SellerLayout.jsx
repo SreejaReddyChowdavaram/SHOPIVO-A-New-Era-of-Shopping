@@ -150,7 +150,7 @@ const SellerActions = ({ user, onLogout }) => {
           onClick={() => setProfileOpen(!profileOpen)}>
           <div style={{
             width: '24px', height: '24px', borderRadius: '50%',
-            background: 'linear-gradient(135deg, #8b5cf6, var(--color-primary))',
+            background: 'linear-gradient(135deg, var(--color-primary-dark, #008F5B), var(--color-primary))',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             fontSize: '0.7rem', fontWeight: '700', color: '#fff',
           }}>

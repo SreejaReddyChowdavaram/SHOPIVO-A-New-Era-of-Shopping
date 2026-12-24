@@ -19,13 +19,6 @@ import {
   ShoppingBag,
   ArrowRight,
   Sparkles,
-  Smartphone,
-  Tv,
-  Shirt,
-  Home,
-  BookOpen,
-  Dumbbell,
-  Gamepad2,
   Package,
   ShieldCheck,
   Truck,
@@ -39,9 +32,13 @@ import {
   RefreshCw,
   Clock,
   CheckCircle2,
-  Layers,
 } from 'lucide-react'
-import { getProducts, getCategories } from '@/services/productService'
+import { getProducts } from '@/services/productService'
+import {
+  getPersonalizedRecommendations,
+  getTrendingProducts as getTrendingRecs,
+  getRecentlyViewed as getRecentlyViewedRecs,
+} from '@/services/recommendationService'
 import { getMyOrders } from '@/services/orderService'
 import { addItem as cartAdd } from '@/services/cartService'
 import { addItem as wishlistAdd, removeItem as wishlistRemove, getWishlist } from '@/services/wishlistService'
@@ -51,37 +48,14 @@ import { ROUTES } from '@/constants/routes'
 import ProductCard from '@/components/product/ProductCard'
 
 // ── Category Icon Mapping ─────────────────────────────────────
-const CATEGORY_ICONS = {
-  mobiles: Smartphone,
-  mobile: Smartphone,
-  electronics: Tv,
-  electronic: Tv,
-  fashion: Shirt,
-  clothing: Shirt,
-  home: Home,
-  'home & kitchen': Home,
-  appliances: Tv,
-  beauty: Sparkles,
-  'beauty & personal care': Sparkles,
-  books: BookOpen,
-  sports: Dumbbell,
-  'sports & fitness': Dumbbell,
-  toys: Gamepad2,
-}
-
-const getCategoryIcon = (categoryName) => {
-  if (!categoryName) return Package
-  const key = categoryName.toLowerCase().trim()
-  return CATEGORY_ICONS[key] || Package
-}
 
 const CustomerDashboard = () => {
   const navigate = useNavigate()
   const dispatch = useDispatch()
   const user = useSelector(selectCurrentUser)
 
-  const [categories, setCategories] = useState([])
   const [products, setProducts] = useState([])
+  const [recommendedProducts, setRecommendedProducts] = useState([])
   const [wishlistItems, setWishlistItems] = useState([])
   const [recentOrders, setRecentOrders] = useState([])
   const [recentlyViewed, setRecentlyViewed] = useState([])
@@ -96,26 +70,33 @@ const CustomerDashboard = () => {
     setError(null)
 
     try {
-      const [productPage, categoryList, orderList, wishlistData] = await Promise.allSettled([
-        getProducts({ page: 0, size: 16 }),
-        getCategories(),
+      let clientViewedIds = []
+      try {
+        const stored = JSON.parse(localStorage.getItem('sc_recently_viewed') || '[]')
+        clientViewedIds = Array.isArray(stored) ? stored.map((p) => p.id || p) : []
+      } catch {}
+
+      const [productPage, recsData, orderList, wishlistData, viewedRecs] = await Promise.allSettled([
+        getTrendingRecs(12).catch(() => getProducts({ page: 0, size: 12 })),
+        getPersonalizedRecommendations(8),
         user ? getMyOrders() : Promise.resolve([]),
         user ? getWishlist() : Promise.resolve({ items: [] }),
+        getRecentlyViewedRecs(clientViewedIds, 6),
       ])
 
-      // Handle Products
+      // Handle Products / Trending
       if (productPage.status === 'fulfilled') {
         const val = productPage.value
-        if (val && val.content && Array.isArray(val.content)) {
-          setProducts(val.content)
-        } else if (Array.isArray(val)) {
+        if (Array.isArray(val)) {
           setProducts(val)
+        } else if (val && val.content && Array.isArray(val.content)) {
+          setProducts(val.content)
         }
       }
 
-      // Handle Categories
-      if (categoryList.status === 'fulfilled' && Array.isArray(categoryList.value)) {
-        setCategories(categoryList.value)
+      // Handle Personalized Recommendations
+      if (recsData.status === 'fulfilled' && Array.isArray(recsData.value)) {
+        setRecommendedProducts(recsData.value)
       }
 
       // Handle Orders
@@ -128,12 +109,16 @@ const CustomerDashboard = () => {
         setWishlistItems(wishlistData.value.items)
       }
 
-      // Load client-side recently viewed
-      try {
-        const storedViewed = JSON.parse(localStorage.getItem('sc_recently_viewed') || '[]')
-        setRecentlyViewed(Array.isArray(storedViewed) ? storedViewed.slice(0, 6) : [])
-      } catch {
-        setRecentlyViewed([])
+      // Handle Recently Viewed
+      if (viewedRecs.status === 'fulfilled' && Array.isArray(viewedRecs.value) && viewedRecs.value.length > 0) {
+        setRecentlyViewed(viewedRecs.value)
+      } else {
+        try {
+          const storedViewed = JSON.parse(localStorage.getItem('sc_recently_viewed') || '[]')
+          setRecentlyViewed(Array.isArray(storedViewed) ? storedViewed.slice(0, 6) : [])
+        } catch {
+          setRecentlyViewed([])
+        }
       }
     } catch (err) {
       setError(err?.response?.data?.message || err.message || 'Failed to load marketplace dashboard.')
@@ -219,6 +204,28 @@ const CustomerDashboard = () => {
 
   const customerFirstName = user?.firstName || 'Valued Customer'
 
+  // Dynamic greeting based on Indian Standard Time (IST)
+  const greeting = useMemo(() => {
+    try {
+      const istHour = parseInt(
+        new Intl.DateTimeFormat('en-US', {
+          timeZone: 'Asia/Kolkata',
+          hour: 'numeric',
+          hour12: false,
+        }).format(new Date()),
+        10
+      )
+      if (istHour >= 4 && istHour < 12) return 'Good morning'
+      if (istHour >= 12 && istHour < 17) return 'Good afternoon'
+      return 'Good evening'
+    } catch {
+      const h = new Date().getHours()
+      if (h >= 4 && h < 12) return 'Good morning'
+      if (h >= 12 && h < 17) return 'Good afternoon'
+      return 'Good evening'
+    }
+  }, [])
+
   // Order status badge styling (case-safe)
   const getOrderStatusBadge = (status) => {
     const s = String(status || '').trim().toUpperCase()
@@ -293,21 +300,35 @@ const CustomerDashboard = () => {
       )}
 
       {/* ── 1. Compact Personalized Greeting & Quick-Action Bar ── */}
-      <div className="dashboard-welcome-card">
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '1rem',
+          padding: '0.25rem 0 0.5rem 0',
+          backgroundColor: 'transparent',
+          border: 'none',
+          boxShadow: 'none',
+        }}
+      >
         <div style={{ minWidth: 0 }}>
           <h1
             style={{
-              fontSize: 'clamp(1.15rem, 2vw, 1.4rem)',
-              fontWeight: '800',
+              fontFamily: 'var(--font-heading)',
+              fontSize: 'clamp(1.25rem, 2.2vw, 1.55rem)',
+              fontWeight: '700',
               color: 'var(--color-text-primary)',
               margin: '0 0 0.25rem 0',
               display: 'flex',
               alignItems: 'center',
               gap: '0.45rem',
               letterSpacing: '-0.02em',
+              lineHeight: 1.15,
             }}
           >
-            <span>Welcome back, {customerFirstName}</span>
+            <span>{greeting}, {customerFirstName}</span>
             <span style={{ fontSize: '1.25rem' }}>👋</span>
           </h1>
           <p
@@ -326,7 +347,7 @@ const CustomerDashboard = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
           <Link
             to={ROUTES.CUSTOMER_PRODUCTS}
-            className="btn btn-primary"
+            className="btn btn-secondary"
             style={{
               fontSize: '0.8125rem',
               padding: '0.5rem 0.95rem',
@@ -335,7 +356,7 @@ const CustomerDashboard = () => {
               gap: '0.35rem',
             }}
           >
-            <ShoppingBag size={15} />
+            <ShoppingBag size={15} color="var(--color-primary)" />
             <span>Browse Catalog</span>
           </Link>
 
@@ -396,11 +417,13 @@ const CustomerDashboard = () => {
 
           <h2
             style={{
-              fontSize: 'clamp(1.35rem, 3.2vw, 2rem)',
-              fontWeight: '800',
-              lineHeight: 1.25,
-              margin: '0 0 0.6rem 0',
-              letterSpacing: '-0.025em',
+              fontFamily: 'var(--font-heading)',
+              fontSize: 'clamp(1.4rem, 3.2vw, 2.15rem)',
+              fontWeight: '700',
+              lineHeight: 1.15,
+              margin: '0 0 0.65rem 0',
+              letterSpacing: '-0.02em',
+              color: '#FFFFFF',
             }}
           >
             Discover Tech, Fashion &amp; Everyday Essentials
@@ -408,13 +431,14 @@ const CustomerDashboard = () => {
 
           <p
             style={{
-              fontSize: 'clamp(0.8125rem, 1.4vw, 0.925rem)',
-              color: 'rgba(255, 255, 255, 0.9)',
+              fontFamily: 'var(--font-sans)',
+              fontSize: '15px',
+              color: '#CBD5E1',
               margin: '0 0 1.25rem 0',
-              lineHeight: 1.5,
+              lineHeight: 1.55,
             }}
           >
-            Explore multi-vendor listings, verify atomic inventory availability, and enjoy seamless order tracking.
+            Explore curated multi-vendor listings, live stock updates, and seamless order tracking.
           </p>
 
           <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
@@ -661,144 +685,7 @@ const CustomerDashboard = () => {
         </div>
       )}
 
-      {/* ── 4. Category Discovery ── */}
-      <section aria-labelledby="category-discovery-heading">
-        <div className="dashboard-section-header">
-          <div>
-            <h2 id="category-discovery-heading" style={{ fontSize: '1.15rem', fontWeight: '800', color: 'var(--color-text-primary)', margin: 0 }}>
-              Shop by Category
-            </h2>
-            <p style={{ fontSize: '0.785rem', color: 'var(--color-text-secondary)', margin: '0.15rem 0 0 0' }}>
-              Explore curated collections across our marketplace departments
-            </p>
-          </div>
-
-          <Link
-            to={ROUTES.CUSTOMER_PRODUCTS}
-            style={{
-              fontSize: '0.8125rem',
-              fontWeight: '700',
-              color: 'var(--color-primary)',
-              textDecoration: 'none',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.25rem',
-            }}
-          >
-            <span>All Categories</span>
-            <ChevronRight size={14} />
-          </Link>
-        </div>
-
-        {loading ? (
-          <div className="dashboard-category-grid">
-            {[1, 2, 3, 4, 5, 6].map((i) => (
-              <div key={i} className="skeleton" style={{ height: '90px', borderRadius: 'var(--radius-md)' }} />
-            ))}
-          </div>
-        ) : categories.length === 0 ? (
-          <div
-            style={{
-              padding: '1.15rem 1.35rem',
-              backgroundColor: 'var(--color-surface)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--color-border)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: '0.75rem',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <div
-                style={{
-                  width: '36px',
-                  height: '36px',
-                  borderRadius: 'var(--radius-md)',
-                  backgroundColor: 'var(--color-surface-raised)',
-                  color: 'var(--color-text-muted)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}
-              >
-                <Layers size={18} />
-              </div>
-              <div>
-                <p style={{ margin: 0, fontSize: '0.84rem', fontWeight: '700', color: 'var(--color-text-primary)' }}>
-                  Categories Updating
-                </p>
-                <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                  Browse all marketplace products directly in our catalog.
-                </p>
-              </div>
-            </div>
-
-            <Link
-              to={ROUTES.CUSTOMER_PRODUCTS}
-              className="btn btn-secondary"
-              style={{ fontSize: '0.8125rem', padding: '0.4rem 0.85rem', gap: '0.35rem' }}
-            >
-              <span>Browse Catalog</span>
-              <ChevronRight size={14} />
-            </Link>
-          </div>
-        ) : (
-          <div className="dashboard-category-grid">
-            {categories.map((category) => {
-              const IconComponent = getCategoryIcon(category.name)
-              return (
-                <div
-                  key={category.id}
-                  onClick={() => navigate(`${ROUTES.CUSTOMER_PRODUCTS}?categoryId=${category.id}`)}
-                  className="dashboard-category-card"
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      navigate(`${ROUTES.CUSTOMER_PRODUCTS}?categoryId=${category.id}`)
-                    }
-                  }}
-                  aria-label={`Browse ${category.name}`}
-                >
-                  <div
-                    style={{
-                      width: '42px',
-                      height: '42px',
-                      borderRadius: 'var(--radius-full)',
-                      backgroundColor: 'var(--color-primary-subtle)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: 'var(--color-primary)',
-                    }}
-                  >
-                    <IconComponent size={20} strokeWidth={1.85} />
-                  </div>
-                  <span
-                    style={{
-                      fontSize: '0.8125rem',
-                      fontWeight: '700',
-                      color: 'var(--color-text-primary)',
-                      lineHeight: 1.25,
-                      display: '-webkit-box',
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: 'vertical',
-                      overflow: 'hidden',
-                    }}
-                  >
-                    {category.name}
-                  </span>
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* ── 5. Featured Deals Section ── */}
+      {/* ── 4. Featured Deals Section ── */}
       <section id="deals-section" aria-labelledby="featured-deals-heading">
         <div className="dashboard-section-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
@@ -817,7 +704,18 @@ const CustomerDashboard = () => {
               <Flame size={18} />
             </div>
             <div>
-              <h2 id="featured-deals-heading" style={{ fontSize: '1.15rem', fontWeight: '800', color: 'var(--color-text-primary)', margin: 0 }}>
+              <h2
+                id="featured-deals-heading"
+                style={{
+                  fontSize: '1.25rem',
+                  fontWeight: '700',
+                  color: 'var(--color-text-primary)',
+                  margin: 0,
+                  letterSpacing: '-0.02em',
+                  fontFamily: 'var(--font-heading)',
+                  lineHeight: 1.2,
+                }}
+              >
                 Today's Featured Deals
               </h2>
               <p style={{ fontSize: '0.785rem', color: 'var(--color-text-secondary)', margin: 0 }}>
@@ -916,6 +814,80 @@ const CustomerDashboard = () => {
         )}
       </section>
 
+      {/* ── 5B. Recommended For You (Explainable Personalized Engine) ── */}
+      {recommendedProducts.length > 0 && (
+        <section aria-labelledby="recommended-products-heading" style={{ marginTop: '2.5rem' }}>
+          <div className="dashboard-section-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+              <div
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: 'var(--radius-md)',
+                  backgroundColor: 'var(--color-primary-subtle)',
+                  color: 'var(--color-primary)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Sparkles size={18} />
+              </div>
+              <div>
+                <h2
+                  id="recommended-products-heading"
+                  style={{
+                    fontSize: '1.25rem',
+                    fontWeight: '700',
+                    color: 'var(--color-text-primary)',
+                    margin: 0,
+                    letterSpacing: '-0.02em',
+                    fontFamily: 'var(--font-heading)',
+                    lineHeight: 1.2,
+                  }}
+                >
+                  Recommended for You
+                </h2>
+                <p style={{ fontSize: '0.785rem', color: 'var(--color-text-secondary)', margin: 0 }}>
+                  Personalized selections based on your browsing interests, cart, and orders
+                </p>
+              </div>
+            </div>
+
+            <Link
+              to={ROUTES.CUSTOMER_PRODUCTS}
+              style={{
+                fontSize: '0.8125rem',
+                fontWeight: '700',
+                color: 'var(--color-primary)',
+                textDecoration: 'none',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.25rem',
+              }}
+            >
+              <span>Explore All</span>
+              <ChevronRight size={14} />
+            </Link>
+          </div>
+
+          <div className="dashboard-product-grid">
+            {recommendedProducts.map((p) => {
+              const wishItem = wishlistItems.find((w) => (w.product?.id || w.productId) === p.id)
+              return (
+                <ProductCard
+                  key={p.id}
+                  product={p}
+                  wishlistItemId={wishItem?.itemId || null}
+                  onAddToCart={handleAddToCart}
+                  onWishlistToggle={handleWishlistToggle}
+                />
+              )
+            })}
+          </div>
+        </section>
+      )}
+
       {/* ── 6. Trending Marketplace Arrivals ── */}
       <section aria-labelledby="trending-products-heading">
         <div className="dashboard-section-header">
@@ -935,7 +907,18 @@ const CustomerDashboard = () => {
               <TrendingUp size={18} />
             </div>
             <div>
-              <h2 id="trending-products-heading" style={{ fontSize: '1.15rem', fontWeight: '800', color: 'var(--color-text-primary)', margin: 0 }}>
+              <h2
+                id="trending-products-heading"
+                style={{
+                  fontSize: '1.25rem',
+                  fontWeight: '700',
+                  color: 'var(--color-text-primary)',
+                  margin: 0,
+                  letterSpacing: '-0.02em',
+                  fontFamily: 'var(--font-heading)',
+                  lineHeight: 1.2,
+                }}
+              >
                 Trending Marketplace Arrivals
               </h2>
               <p style={{ fontSize: '0.785rem', color: 'var(--color-text-secondary)', margin: 0 }}>
@@ -1068,7 +1051,18 @@ const CustomerDashboard = () => {
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <History size={18} color="var(--color-primary)" />
-                <h2 id="recently-viewed-heading" style={{ fontSize: '1.05rem', fontWeight: '800', color: 'var(--color-text-primary)', margin: 0 }}>
+                <h2
+                  id="recently-viewed-heading"
+                  style={{
+                    fontSize: '1.25rem',
+                    fontWeight: '700',
+                    color: 'var(--color-text-primary)',
+                    margin: 0,
+                    letterSpacing: '-0.02em',
+                    fontFamily: 'var(--font-heading)',
+                    lineHeight: 1.2,
+                  }}
+                >
                   Recently Viewed by You
                 </h2>
               </div>

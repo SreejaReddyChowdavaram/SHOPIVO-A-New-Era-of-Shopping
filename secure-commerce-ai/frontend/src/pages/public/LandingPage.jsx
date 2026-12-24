@@ -15,7 +15,7 @@
  * - Full Light / Dark Theme & reduced-motion support
  */
 
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Shield,
@@ -40,11 +40,15 @@ import {
   Sparkles,
   ChevronRight,
   ArrowDownRight,
+  CheckCircle2,
+  Package,
 } from 'lucide-react'
 import ThemeToggle from '@/components/common/ThemeToggle'
 import { ROUTES } from '@/constants/routes'
 import BrandLogo from '@/components/common/BrandLogo'
 import shopivoLogo from '@/assets/shopivo-logo.png'
+import { getTrendingProducts } from '@/services/recommendationService'
+import ProductCard from '@/components/product/ProductCard'
 
 // ── Hero Calm Animated SVG Constellation Visual ──
 const HeroConstellation = () => {
@@ -159,8 +163,86 @@ const HeroConstellation = () => {
   )
 }
 
+const ROTATING_PHRASES = [
+  'A New Era of Shopping',
+  'Zero Fraud. 100% Verified.',
+  'Curated Tech & Fashion',
+  'Seamless, Safe Checkout',
+]
+
+/**
+ * TypewriterHeadline — Types text character by character with an active
+ * emerald typing cursor. Once complete, pauses for readability, backspaces
+ * smoothly, and proceeds to the next phrase.
+ */
+const TypewriterHeadline = ({
+  phrases = ROTATING_PHRASES,
+  typingSpeed = 65,
+  deletingSpeed = 32,
+  pauseDuration = 2200,
+  switchDelay = 350,
+}) => {
+  const [phraseIdx, setPhraseIdx] = useState(0)
+  const [displayText, setDisplayText] = useState('')
+  const [isDeleting, setIsDeleting] = useState(false)
+
+  useEffect(() => {
+    const fullText = phrases[phraseIdx]
+    let timer
+
+    if (!isDeleting) {
+      if (displayText.length < fullText.length) {
+        timer = setTimeout(() => {
+          setDisplayText(fullText.slice(0, displayText.length + 1))
+        }, typingSpeed)
+      } else {
+        timer = setTimeout(() => {
+          setIsDeleting(true)
+        }, pauseDuration)
+      }
+    } else {
+      if (displayText.length > 0) {
+        timer = setTimeout(() => {
+          setDisplayText(fullText.slice(0, displayText.length - 1))
+        }, deletingSpeed)
+      } else {
+        timer = setTimeout(() => {
+          setIsDeleting(false)
+          setPhraseIdx((prev) => (prev + 1) % phrases.length)
+        }, switchDelay)
+      }
+    }
+
+    return () => clearTimeout(timer)
+  }, [displayText, isDeleting, phraseIdx, phrases, typingSpeed, deletingSpeed, pauseDuration, switchDelay])
+
+  return (
+    <span
+      style={{
+        display: 'inline-flex',
+        alignItems: 'baseline',
+        color: '#00C982',
+        fontWeight: '700',
+        letterSpacing: '-0.02em',
+      }}
+    >
+      <span>{displayText || '\u00A0'}</span>
+      <span className="hero-typing-cursor" aria-hidden="true" />
+    </span>
+  )
+}
+
 const LandingPage = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [trendingProducts, setTrendingProducts] = useState([])
+
+  useEffect(() => {
+    getTrendingProducts(4)
+      .then((data) => {
+        if (Array.isArray(data)) setTrendingProducts(data.slice(0, 4))
+      })
+      .catch(() => {})
+  }, [])
 
   const scrollToSection = (id) => {
     setMobileMenuOpen(false)
@@ -286,20 +368,71 @@ const LandingPage = () => {
         <div className="landing-container landing-hero-grid">
           {/* Left Column: Headline, Description & CTAs */}
           <div className="hero-content">
-            <div className="hero-badge">
-              <Sparkles size={14} className="badge-icon" />
-              <span>A New Era of Shopping</span>
+            {/* 1. Top Pill Badge (Refined Copy & Styling) */}
+            <div
+              className="hero-badge"
+              style={{
+                fontFamily: 'var(--font-mono)',
+                fontSize: '11.5px',
+                fontWeight: '600',
+                letterSpacing: '0.06em',
+                textTransform: 'uppercase',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.45rem',
+                padding: '0.35rem 0.85rem',
+                borderRadius: 'var(--radius-full)',
+                backgroundColor: 'rgba(0, 201, 130, 0.08)',
+                border: '1px solid rgba(0, 201, 130, 0.35)',
+                color: '#00C982',
+                boxShadow: '0 0 14px rgba(0, 201, 130, 0.15)',
+                marginBottom: '1.25rem',
+              }}
+            >
+              <Sparkles size={13} color="#00C982" />
+              <span>VERIFIED &amp; FRAUD-PROTECTED MARKETPLACE</span>
             </div>
 
-            <h1 className="hero-title">
-              Shopivo<br />
-              <span className="hero-title-highlight">A New Era of Shopping</span>
+            {/* 2. Main Headline with Smooth Typewriter Second Line */}
+            <h1
+              className="hero-title"
+              style={{
+                fontFamily: 'var(--font-heading)',
+                fontSize: 'clamp(2.1rem, 4.6vw, 3.4rem)',
+                fontWeight: '700',
+                lineHeight: 1.15,
+                margin: '0 0 1.25rem 0',
+                letterSpacing: '-0.025em',
+              }}
+            >
+              <span style={{ display: 'block', color: 'var(--color-text-primary, #FFFFFF)' }}>
+                Shopivo
+              </span>
+              <span
+                style={{
+                  display: 'flex',
+                  alignItems: 'baseline',
+                  minHeight: '1.25em',
+                  marginTop: '0.2rem',
+                }}
+              >
+                <TypewriterHeadline />
+              </span>
             </h1>
 
-            <p className="hero-description">
-              An intelligent e-commerce marketplace designed to make digital shopping safer,
-              more transparent, and seamless with built-in account security, structured
-              checkout, and relationship-aware transaction integrity.
+            {/* 3. Rewritten Hero Subtitle for Shopper Trust */}
+            <p
+              className="hero-description"
+              style={{
+                fontFamily: 'var(--font-sans)',
+                fontSize: '16px',
+                lineHeight: 1.6,
+                color: '#CBD5E1',
+                maxWidth: '520px',
+                margin: '0 0 1.75rem 0',
+              }}
+            >
+              Shop verified brands with real-time stock tracking, transparent pricing, and built-in fraud protection on every order.
             </p>
 
             <div className="hero-cta-group">
@@ -385,6 +518,40 @@ const LandingPage = () => {
           </div>
         </div>
       </section>
+
+      {/* ── Trending on Shopivo Live Discovery Section ── */}
+      {trendingProducts.length > 0 && (
+        <section className="landing-section" style={{ paddingTop: '2.5rem', paddingBottom: '3.5rem' }}>
+          <div className="landing-container">
+            <div className="section-header" style={{ marginBottom: '2rem' }}>
+              <span className="section-tag">Marketplace Discovery</span>
+              <h2 className="section-title">Trending on Shopivo</h2>
+              <p className="section-subtitle">
+                Explore real-time popular arrivals and top-rated products from verified sellers.
+              </p>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
+                gap: '1.25rem',
+              }}
+            >
+              {trendingProducts.map((p) => (
+                <ProductCard key={p.id} product={p} />
+              ))}
+            </div>
+
+            <div style={{ textAlign: 'center', marginTop: '2.5rem' }}>
+              <Link to={ROUTES.PORTAL_SELECTION} className="btn btn-secondary" style={{ padding: '0.65rem 1.5rem', gap: '0.5rem' }}>
+                <span>Browse Full Catalog</span>
+                <ArrowRight size={16} />
+              </Link>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* ─────────────────────────────────────────────────────────
           4. SECTION 3: HOW IT WORKS

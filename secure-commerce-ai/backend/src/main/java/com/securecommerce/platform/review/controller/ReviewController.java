@@ -12,12 +12,25 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+
 @RestController
 @RequestMapping("/reviews")
 @RequiredArgsConstructor
 public class ReviewController {
 
     private final ReviewService reviewService;
+
+    /**
+     * Authenticated endpoint: Get all reviews submitted by the current customer.
+     */
+    @GetMapping({"/my", "/customer"})
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<List<ReviewResponse>>> getMyReviews(
+            @AuthenticationPrincipal User currentUser) {
+        List<ReviewResponse> reviews = reviewService.getCustomerReviews(currentUser);
+        return ResponseEntity.ok(ApiResponse.success("Customer reviews retrieved", reviews));
+    }
 
     /**
      * Public endpoint: Get reviews and rating breakdown for a product.

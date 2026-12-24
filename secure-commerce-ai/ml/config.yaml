@@ -1,0 +1,145 @@
+# ═══════════════════════════════════════════════════════════════════════
+# SHOPIVO — Offline Fraud Detection ML Pipeline Configuration
+# ═══════════════════════════════════════════════════════════════════════
+
+project:
+  name: "SHOPIVO Fraud Detection ML Pipeline"
+  version: "1.0.0"
+  feature_schema_version: "1.0.0"
+
+paths:
+  data_dir: "data"
+  models_dir: "models"
+  reports_dir: "reports"
+  figures_dir: "reports/figures"
+  raw_dataset: "data/shopivo_fraud_dataset.csv"
+
+api:
+  base_url: "http://localhost:8080"
+  dataset_export_endpoint: "/admin/fraud/dataset/export"
+  model_register_endpoint: "/admin/fraud/models"
+  model_status_endpoint: "/admin/fraud/models/{modelId}/status"
+  # Auth token read from SHOPIVO_ADMIN_JWT environment variable — never hardcoded
+  auth_env_var: "SHOPIVO_ADMIN_JWT"
+
+dataset:
+  # CSV schema version expected from backend export
+  expected_schema_version: "1.0.0"
+  # Minimum labeled records required for meaningful training
+  min_training_samples: 30
+  # Minimum positive (fraud) samples recommended
+  min_positive_samples: 5
+  # Whether to include unlabeled records in export
+  include_unlabeled: false
+
+features:
+  # Columns to EXCLUDE from model features (non-feature metadata / labels / PII)
+  exclude_columns:
+    - "order_id"
+    - "customer_hash"            # Pseudonymous PII — must NOT be a model feature
+    - "rule_risk_score"          # Data leakage — computed by the system being replaced
+    - "rule_risk_level"          # Data leakage — categorical version of rule_risk_score
+    - "adjudication_outcome"     # Label column — not a feature
+    - "is_fraud_label"           # Target variable
+    - "is_false_positive_alert"  # Post-adjudication metadata
+    - "evaluated_at"             # Timestamp metadata
+
+  # Boolean columns that need 0/1 encoding
+  boolean_columns:
+    - "has_impossible_travel"
+
+  # Target column
+  target_column: "is_fraud_label"
+
+  # Numeric feature columns (derived after exclusions)
+  numeric_features:
+    - "order_amount"
+    - "total_item_count"
+    - "account_age_hours"
+    - "total_orders_count"
+    - "historical_total_spend"
+    - "average_order_value"
+    - "amount_deviation_ratio"
+    - "amount_z_score"
+    - "orders_in_last_10_minutes"
+    - "orders_in_last_60_minutes"
+    - "orders_in_last_24_hours"
+    - "distinct_ips_last_30_days"
+    - "failed_logins_last_24_hours"
+    - "payment_failures_last_24_hours"
+    - "payment_failure_rate"
+    - "has_impossible_travel"
+
+splitting:
+  # Train / Validation / Test ratio
+  train_ratio: 0.70
+  val_ratio: 0.15
+  test_ratio: 0.15
+  # Strategy: "stratified" or "chronological"
+  strategy: "stratified"
+  random_seed: 42
+
+training:
+  random_seed: 42
+
+  # Class imbalance handling
+  use_smote: true
+  smote_k_neighbors: 3          # Reduced for small datasets
+
+  models:
+    logistic_regression:
+      max_iter: 1000
+      class_weight: "balanced"
+      solver: "lbfgs"
+      C: 1.0
+
+    random_forest:
+      n_estimators: 200
+      max_depth: 10
+      min_samples_split: 5
+      min_samples_leaf: 2
+      class_weight: "balanced"
+      random_state: 42
+
+    xgboost:
+      n_estimators: 200
+      max_depth: 6
+      learning_rate: 0.1
+      subsample: 0.8
+      colsample_bytree: 0.8
+      eval_metric: "logloss"
+      random_state: 42
+      # scale_pos_weight computed dynamically from class ratio
+
+    lightgbm:
+      n_estimators: 200
+      max_depth: 8
+      learning_rate: 0.1
+      num_leaves: 31
+      subsample: 0.8
+      colsample_bytree: 0.8
+      random_state: 42
+      verbose: -1
+      # is_unbalance: true  — set dynamically
+
+evaluation:
+  # Decision threshold selection on validation set
+  threshold_strategy: "f1_optimal"   # "f1_optimal" | "precision_recall_balance" | "fixed"
+  fixed_threshold: 0.5
+
+  # Metrics to compute
+  metrics:
+    - "accuracy"
+    - "precision"
+    - "recall"
+    - "f1"
+    - "roc_auc"
+    - "pr_auc"
+    - "confusion_matrix"
+    - "classification_report"
+
+registry:
+  # Status for newly registered models — NEVER auto-activate
+  default_status: "INACTIVE"
+  # Model type identifier
+  model_type_prefix: "ML_CANDIDATE"

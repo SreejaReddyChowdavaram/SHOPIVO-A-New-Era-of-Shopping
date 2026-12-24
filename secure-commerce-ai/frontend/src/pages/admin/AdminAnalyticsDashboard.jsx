@@ -15,6 +15,9 @@ import {
   CreditCard,
   Building2,
   Scale,
+  Search,
+  Sparkles,
+  MousePointerClick,
 } from 'lucide-react'
 import {
   ResponsiveContainer,
@@ -39,6 +42,7 @@ import {
   getAdminOverview,
   getAdminCharts,
   getAdminRecentActivity,
+  getSearchRecommendationAnalytics,
 } from '@/services/analyticsService'
 import { ROUTES } from '@/constants/routes'
 
@@ -86,6 +90,17 @@ export default function AdminAnalyticsDashboard() {
     recentReturns: [],
   })
 
+  const [searchRecData, setSearchRecData] = useState({
+    totalSearches: 0,
+    zeroResultCount: 0,
+    topSearches: [],
+    zeroResultSearches: [],
+    totalImpressions: 0,
+    totalClicks: 0,
+    clickThroughRate: 0,
+    topRecommendedProducts: [],
+  })
+
   const loadData = useCallback(async (isSilent = false) => {
     if (!isSilent) setLoading(true)
     else setRefreshing(true)
@@ -98,13 +113,15 @@ export default function AdminAnalyticsDashboard() {
         params.endDate = customEnd
       }
 
-      const [ovData, chData, actData] = await Promise.all([
+      const [ovData, chData, actData, srData] = await Promise.all([
         getAdminOverview(params),
         getAdminCharts(params),
         getAdminRecentActivity(),
+        getSearchRecommendationAnalytics().catch(() => null),
       ])
 
       if (ovData) setOverview(ovData)
+      if (srData) setSearchRecData(srData)
       if (chData) {
         setCharts({
           platformOrderTrends: chData.platformOrderTrends || [],
@@ -637,6 +654,96 @@ export default function AdminAnalyticsDashboard() {
               returns={activity.recentReturns}
               viewAllLink={ROUTES.ADMIN_REPORTS}
             />
+          </div>
+
+          {/* ── 7. Search & Recommendation Intelligence ── */}
+          <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-5 sm:p-6 shadow-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-slate-100 dark:border-slate-700/60">
+              <div>
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                    <Search className="w-4 h-4" />
+                  </div>
+                  <h2 className="text-base sm:text-lg font-bold text-slate-800 dark:text-white">
+                    Search & Recommendation Intelligence
+                  </h2>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Catalog discovery telemetry, customer search trends, and recommendation CTR performance
+                </p>
+              </div>
+
+              {/* Discovery Stats Bar */}
+              <div className="flex items-center gap-4 text-xs">
+                <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                  <span className="text-slate-400">Total Searches: </span>
+                  <span className="font-bold text-slate-800 dark:text-white">{searchRecData.totalSearches}</span>
+                </div>
+                <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                  <span className="text-slate-400">Recommendation CTR: </span>
+                  <span className="font-bold text-emerald-600 dark:text-emerald-400">{searchRecData.clickThroughRate}%</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* Top Searches */}
+              <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-4 bg-slate-50/50 dark:bg-slate-900/30">
+                <h3 className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider mb-3">
+                  Top Customer Searches
+                </h3>
+                {searchRecData.topSearches && searchRecData.topSearches.length > 0 ? (
+                  <div className="space-y-2">
+                    {searchRecData.topSearches.map((s, idx) => (
+                      <div key={idx} className="flex items-center justify-between text-xs py-1 border-b border-slate-100 dark:border-slate-800 last:border-none">
+                        <span className="font-medium text-slate-700 dark:text-slate-300 truncate max-w-[160px]">{s.query}</span>
+                        <span className="text-slate-500 font-semibold">{s.count} searches</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400 italic py-2">No search queries recorded yet.</p>
+                )}
+              </div>
+
+              {/* Zero-Result Searches */}
+              <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-4 bg-slate-50/50 dark:bg-slate-900/30">
+                <h3 className="text-xs font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider mb-3">
+                  Zero-Result Searches (Unmet Demand)
+                </h3>
+                {searchRecData.zeroResultSearches && searchRecData.zeroResultSearches.length > 0 ? (
+                  <div className="space-y-2">
+                    {searchRecData.zeroResultSearches.map((s, idx) => (
+                      <div key={idx} className="flex items-center justify-between text-xs py-1 border-b border-slate-100 dark:border-slate-800 last:border-none">
+                        <span className="font-medium text-slate-700 dark:text-slate-300 truncate max-w-[160px]">{s.query}</span>
+                        <span className="text-amber-600 dark:text-amber-400 font-semibold">{s.count} misses</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400 italic py-2">All searches returned catalog matches.</p>
+                )}
+              </div>
+
+              {/* Recommendation Clicks */}
+              <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-4 bg-slate-50/50 dark:bg-slate-900/30">
+                <h3 className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider mb-3">
+                  Top Recommended Products
+                </h3>
+                {searchRecData.topRecommendedProducts && searchRecData.topRecommendedProducts.length > 0 ? (
+                  <div className="space-y-2">
+                    {searchRecData.topRecommendedProducts.map((p, idx) => (
+                      <div key={idx} className="flex items-center justify-between text-xs py-1 border-b border-slate-100 dark:border-slate-800 last:border-none">
+                        <span className="font-medium text-slate-700 dark:text-slate-300 truncate max-w-[160px]">{p.productName}</span>
+                        <span className="text-emerald-600 font-semibold">{p.interactions} clicks</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400 italic py-2">Recommendations active across customer portals.</p>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}

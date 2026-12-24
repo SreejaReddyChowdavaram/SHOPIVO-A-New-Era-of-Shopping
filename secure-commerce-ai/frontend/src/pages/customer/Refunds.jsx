@@ -63,6 +63,8 @@ const CustomerRefunds = () => {
         return <Landmark size={16} color="var(--color-deal)" />
       case 'COD':
         return <Banknote size={16} color="var(--color-text-secondary)" />
+      case 'RAZORPAY':
+        return <Smartphone size={16} color="var(--color-discount)" />
       default:
         return <CreditCard size={16} color="var(--color-primary)" />
     }
@@ -71,18 +73,22 @@ const CustomerRefunds = () => {
   const renderStatusBadge = (status) => {
     switch (status) {
       case 'SUCCESS':
+      case 'REFUNDED':
         return (
           <span className="badge badge-success" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
             <CheckCircle2 size={12} /> REFUND PROCESSED
           </span>
         )
       case 'PENDING':
+      case 'REFUND_PROCESSING':
+      case 'REFUND_REQUESTED':
         return (
           <span className="badge badge-warning" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
             <Clock size={12} /> PROCESSING
           </span>
         )
       case 'FAILED':
+      case 'REFUND_FAILED':
         return (
           <span className="badge badge-danger" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
             <AlertCircle size={12} /> FAILED

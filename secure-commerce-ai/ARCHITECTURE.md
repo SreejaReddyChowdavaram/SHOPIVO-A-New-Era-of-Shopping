@@ -1,233 +1,65 @@
-# SHOPIVO Full System Architecture
+# SHOPIVO — System & Fraud Network Architecture
 
-**Project:** SHOPIVO — A New Era of Shopping  
-**Architecture Specification Document (Semester 1 & 2)**  
-**Version:** 1.0.0 (Production-Ready Multi-Vendor Architecture)
-
----
-
-## 1. Project Overview & Business Objectives
-
-SHOPIVO is a multi-vendor e-commerce platform built to demonstrate enterprise architecture, clean role-based boundaries, server-authoritative transactions, and fraud resilience. 
-
-### Core Business Objectives:
-- **True Multi-Tenancy for Sellers:** Independent storefronts with segregated order fulfillment, catalog administration, inventory control, and revenue analytics.
-- **Customer Security & Trust:** Cryptographic authentication, zero client-side price tampering, secure Razorpay payments, verified purchase reviews, and transparent return/refund workflows.
-- **Unified Governance for Administrators:** Centralized product moderation, dispute handling, user verification, and activity telemetry.
-- **CyberForge Design Language:** High-contrast, accessibility-focused interface utilizing `#050505` black canvas, `#101010` card elements, and `#04DB7E` emerald accents.
+**Repository:** `secure-commerce-ai`  
+**Stack:** React `19.2.8` + Vite `8.4.0` | Java `21` + Spring Boot `3.5.16` | PostgreSQL `16` (Flyway) / H2 (`test`)
 
 ---
 
-## 2. High-Level System Architecture
+## 1. High-Level System Architecture
 
 ```mermaid
 flowchart TD
-    Client["Client Browsers (Desktop & Mobile)"] --> CDN["Render Global CDN / Static Site"]
-    CDN --> SPA["React 19 + Vite SPA (Client Router)"]
-    SPA -->|REST API over TLS /api/*| Gateway["Render Docker Web Service (Reverse Proxy)"]
-    Gateway --> SB["Spring Boot 3.4.3 Application"]
-    
-    subgraph SpringBootApp ["SecureCommerce AI Platform (Spring Boot)"]
-        SecFilter["Spring Security Filter Chain (RateLimit, CORS, JWT Auth)"]
-        SecFilter --> Controllers["REST Controllers (Customer, Seller, Admin)"]
-        Controllers --> Services["Business Service Layer (Transactional)"]
-        Services --> JPA["Spring Data JPA / Hibernate"]
-        Services --> MailClient["JavaMailSender (Brevo SMTP Client)"]
-        Services --> RzpClient["Razorpay Java SDK"]
-        Services --> GoogleClient["GoogleIdTokenVerifier (JWKS)"]
-    end
-    
-    JPA --> Postgres[("Managed PostgreSQL Database")]
-    MailClient --> BrevoRelay["smtp-relay.brevo.com:587"]
-    RzpClient --> RazorpayAPI["api.razorpay.com"]
-    GoogleClient --> GoogleJWKS["oauth2.googleapis.com"]
+    Browser["Admin / Seller / Customer Browser"] --> SPA["React 19 + Vite 8.4 SPA"]
+    SPA -->|"REST /api/* (JWT Bearer)"| Sec["Spring Security 6 (RateLimit, CORS, JwtAuthFilter)"]
+    Sec --> Controllers["REST Controllers (Auth, Customer, Seller, Admin, FraudNetwork)"]
+    Controllers --> Services["Transactional Service Layer"]
+    Services --> Fraud["Rule-Based Fraud Engine + Evaluation Outbox"]
+    Services --> JPA["Spring Data JPA / Hibernate 6.6"]
+    JPA --> PG["PostgreSQL 16 (Flyway) / H2 (test)"]
+    SPA -->|"Web Worker"| Worker["fraudNetworkLayout.worker.js (Barnes-Hut Quadtree)"]
 ```
 
 ---
 
-## 3. Authentication & Authorization Architecture
+## 2. Frontend Architecture (`frontend/`)
 
-SHOPIVO implements a unified security model that enforces strict role-based access control across all operations:
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User as User / Client
-    participant Frontend as React Router & Redux
-    participant AuthCtrl as AuthController
-    participant AuthSvc as AuthService
-    participant EventSvc as EventLoggingService
-    participant DB as PostgreSQL (users, user_events)
-
-    User->>Frontend: Submits Credentials (email, password, portalRole)
-    Frontend->>AuthCtrl: POST /api/auth/login
-    AuthCtrl->>AuthSvc: login(request)
-    AuthSvc->>DB: findByEmail(email)
-    
-    alt User Not Found or Password Mismatch
-        AuthSvc->>EventSvc: logEvent(LOGIN_FAILURE, email, reason)
-        EventSvc->>DB: INSERT into user_events
-        AuthSvc-->>Frontend: 401 Unauthorized (InvalidCredentialsException)
-    else Role Mismatch with Selected Portal
-        AuthSvc->>EventSvc: logEvent(LOGIN_FAILURE, ROLE_MISMATCH)
-        EventSvc->>DB: INSERT into user_events
-        AuthSvc-->>Frontend: 401 Unauthorized ("Registered as CUSTOMER...")
-    else Authentication Succeeded
-        AuthSvc->>EventSvc: logEvent(LOGIN_SUCCESS, user, ip, userAgent)
-        EventSvc->>DB: INSERT into user_events
-        AuthSvc-->>Frontend: 200 OK + JWT Bearer Token + User DTO
-        Frontend->>Frontend: localStorage.setItem('sc_token', token)
-        Frontend-->>User: Redirect to Role Dashboard
-    end
-```
+- **Routing & Guards**: `AppRoutes.jsx`, `ProtectedRoute.jsx`, and `RoleRoute.jsx` enforce role-specific portals (`/auth/*`, `/customer/*`, `/seller/*`, `/admin/*`, `/forbidden`).
+- **State & API Layer**: Redux Toolkit (`authSlice`, `cartSlice`) + Axios service modules (`authService`, `orderService`, `paymentService`, `returnService`, `fraudService`, `fraudNetworkService`, etc.).
+- **Fraud Network Workspace**:
+  - `FraudNetwork.jsx` & `FraudNetworkCanvas.jsx`: Dual renderer (`SVG` and `CANVAS_2D`), toolbar controls, search-to-focus, investigation panel, and error fallback.
+  - `fraudNetworkLayout.worker.js` + `barnesHutQuadtree.js` + `fraudNetworkGraph.js`: Off-thread force layout with deterministic seeding, component packing, and worker cancellation/stale-response protection.
 
 ---
 
-## 4. Complete Workflow Diagrams
+## 3. Backend Architecture (`backend/`)
 
-### A. Cart-to-Checkout & Razorpay Payment Workflow
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Customer
-    participant Cart as Cart Page
-    participant OrderSvc as OrderServiceImpl
-    participant RzpSvc as PaymentServiceImpl
-    participant RzpAPI as Razorpay Gateway
-    participant WebhookCtrl as PaymentWebhookController
-    participant DB as PostgreSQL
-
-    Customer->>Cart: Clicks "Proceed to Checkout"
-    Customer->>OrderSvc: POST /api/orders (addressId, couponCode)
-    OrderSvc->>DB: Server re-calculates product prices & stock availability
-    OrderSvc->>DB: INSERT order (status: PENDING)
-    OrderSvc->>RzpSvc: createPaymentOrder(orderId)
-    RzpSvc->>RzpAPI: Orders.create(amount, currency: INR)
-    RzpAPI-->>RzpSvc: razorpay_order_id
-    RzpSvc->>DB: INSERT payment (status: CREATED)
-    RzpSvc-->>Customer: Order Details + Razorpay Order ID + UPI URI
-
-    Customer->>RzpAPI: Completes payment via UPI / Card
-    RzpAPI->>WebhookCtrl: POST /api/payments/webhook (payment.captured)
-    WebhookCtrl->>WebhookCtrl: Verify HMAC-SHA256 signature
-    WebhookCtrl->>DB: Check idempotency (prevent duplicate processing)
-    WebhookCtrl->>DB: UPDATE payment (status: CAPTURED)
-    WebhookCtrl->>DB: UPDATE order (status: CONFIRMED)
-    WebhookCtrl-->>RzpAPI: 200 OK
-```
+- **Security & Isolation**:
+  - `JwtAuthFilter` validates HMAC-SHA256 JWTs and populates `@AuthenticationPrincipal User`.
+  - `@PreAuthorize` enforces `CUSTOMER`, `SELLER`, and `ADMIN` access boundaries.
+  - `DatabaseIsolationGuard` (`test` profile) and `E2eDatabaseIsolationGuard` (`e2e` profile) + `PostgresTestIsolationSupport` prevent any connection to production `securecommerce`, `onrender.com`, or port `5432`.
+- **Commerce Workflows**:
+  - **Customer**: Product browse/search → cart → server-computed checkout → sandbox payment (`TEST` mode) → order tracking, cancellation with stock restitution, returns, refunds, PDF invoices, and verified reviews.
+  - **Seller**: Product submission (`PENDING`), inventory updates, seller-filtered order fulfillment (`CONFIRMED` → `PROCESSING` → `SHIPPED` → `DELIVERED`), refund workflow, and analytics.
+  - **Admin**: Product moderation, user/seller status control, platform order/payment oversight, rule-based fraud review, and Fraud Network Intelligence.
+- **Rule-Based Fraud Engine & Outbox**:
+  - `FraudDetectionService` evaluates order risk deterministically using rule-based scoring and writes `FraudRiskScore`, `FraudAlert`, and `FraudRiskExplanation` records.
+  - `FraudEvaluationOutboxServiceImpl` coordinates PostgreSQL-safe claiming, lease renewal heartbeats, stale-worker rollback protection, and retry scheduling.
+  - ML/HGT/GraphSAGE/Shadow/Canary/Hybrid production scoring remains disabled (`fraud.ml.inference.enabled: false`).
 
 ---
 
-### B. Forgot Password & Brevo SMTP OTP Workflow
+## 4. Fraud Network Intelligence Architecture
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant FP as ForgotPassword UI
-    participant AuthCtrl as AuthController
-    participant OtpSvc as PasswordResetService
-    participant MailSvc as SmtpEmailService
-    participant Brevo as Brevo SMTP Relay
-    participant DB as PostgreSQL (password_reset_otps)
+> **Administrative Investigation Aid:** The Fraud Network workspace operates on synthetic/demo graph data (`AdminFraudNetworkService`) and assists administrators in exploring entity relationships. Path or cluster presence does not automatically establish fraud or trigger enforcement.
 
-    User->>FP: Enter email & select portal (Customer/Seller/Admin)
-    FP->>AuthCtrl: POST /api/auth/forgot-password/request-otp
-    AuthCtrl->>OtpSvc: requestOtp(email, portalRole)
-    OtpSvc->>MailSvc: isConfigured()
-    
-    alt SMTP Unconfigured
-        OtpSvc-->>FP: HTTP 503 Service Unavailable (Zero records saved)
-    else SMTP Configured
-        OtpSvc->>DB: Invalidate prior unconsumed OTPs for user
-        OtpSvc->>OtpSvc: Generate 6-digit SecureRandom code
-        OtpSvc->>DB: INSERT hashed OTP (BCrypt), 10m expiry, attempts: 0
-        OtpSvc->>MailSvc: sendPasswordResetOtp(email, code, 10)
-        MailSvc->>Brevo: STARTTLS, Authenticated MIME dispatch
-        Brevo-->>User: Delivers corporate branded transactional email
-        OtpSvc-->>FP: 200 OK ("Verification code dispatched")
-        
-        User->>FP: Enters 6-digit OTP
-        FP->>AuthCtrl: POST /api/auth/forgot-password/verify-otp
-        AuthCtrl->>OtpSvc: verifyOtp(email, otp)
-        OtpSvc->>DB: Verify hash, expiry (<10m), attempts (<5)
-        OtpSvc-->>FP: 200 OK + Single-Use Reset Token (UUID)
-        
-        User->>FP: Enters new password + confirms
-        FP->>AuthCtrl: POST /api/auth/forgot-password/reset-password
-        AuthCtrl->>OtpSvc: resetPassword(token, newPassword)
-        OtpSvc->>DB: UPDATE user password_hash (BCrypt cost-12)
-        OtpSvc->>DB: Consume reset token (single-use)
-        OtpSvc-->>FP: 200 OK ("Password updated successfully")
-    end
-```
-
----
-
-### C. Multi-Seller Product Lifecycle
-
-```mermaid
-stateDiagram-v2
-    [*] --> DraftOrPending: Seller submits new product via AddProduct
-    DraftOrPending --> Approved: Admin Reviews & Approves
-    DraftOrPending --> Rejected: Admin Rejects with Rejection Reason
-    Rejected --> DraftOrPending: Seller amends details & resubmits
-    Approved --> InStock: Seller manages inventory (Stock > 0)
-    InStock --> LowStock: Stock drops below threshold
-    LowStock --> OutOfStock: Stock depleted to 0
-    OutOfStock --> InStock: Seller updates stock in Inventory
-    Approved --> Inactive: Seller or Admin disables listing
-    Inactive --> Approved: Seller or Admin reactivates listing
-```
-
----
-
-## 5. Main Database Entity Relationships
-
-```mermaid
-erDiagram
-    USERS ||--o{ ADDRESSES : "has"
-    USERS ||--o{ PRODUCTS : "sells (SELLER)"
-    USERS ||--o{ ORDERS : "places (CUSTOMER)"
-    USERS ||--o{ REVIEWS : "writes (CUSTOMER)"
-    USERS ||--o{ NOTIFICATIONS : "receives"
-    USERS ||--o{ PASSWORD_RESET_OTPS : "requests"
-    USERS ||--o{ USER_EVENTS : "triggers"
-    
-    CATEGORIES ||--o{ PRODUCTS : "categorizes"
-    
-    PRODUCTS ||--o{ CART_ITEMS : "added to"
-    PRODUCTS ||--o{ WISHLIST_ITEMS : "saved in"
-    PRODUCTS ||--o{ ORDER_ITEMS : "purchased as"
-    PRODUCTS ||--o{ REVIEWS : "reviewed by"
-    
-    ORDERS ||--o{ ORDER_ITEMS : "contains"
-    ORDERS ||--o{ PAYMENTS : "paid through"
-    ORDERS ||--o{ RETURN_REQUESTS : "returns initiated on"
-    
-    RETURN_REQUESTS ||--o{ REFUNDS : "refund issued for"
-    PAYMENTS ||--o{ REFUNDS : "refund credited against"
-```
-
----
-
-## 6. Security, Rate Limiting & Error Architecture
-
-1. **Defense in Depth:**
-   - **Frontend:** Client-side sanitization, Redux state encapsulation, route guard layers (`ProtectedRoute`, `RoleRoute`).
-   - **Gateway / Transport:** TLS termination, Render reverse proxy headers, strict CORS policy (`http://localhost:5173`, `https://*.onrender.com`).
-   - **API Layer:** `RateLimitingFilter` enforces a token-bucket algorithm (maximum 10 login attempts per minute, 5 registrations per minute per IP address).
-   - **Data Layer:** Server-authoritative calculations, BCrypt cost-12 password hashing, parameterized JPA queries preventing SQL injection, Hibernate entity validation (`ddl-auto: validate`).
-
-2. **Standardized Error Envelope:**
-   All errors resolve through `GlobalExceptionHandler` returning a uniform structure:
-   ```json
-   {
-     "success": false,
-     "message": "Human-readable error explanation",
-     "timestamp": "2026-11-11T02:00:00Z",
-     "errorCode": "INVALID_CREDENTIALS"
-   }
-   ```
-
+- **Entity Types (`VALID_ENTITY_TYPES`)**: `user`, `seller`, `order`, `product`, `device`, `ip`, `address`, `payment`.
+- **Relationship Types (`VALID_RELATIONSHIP_TYPES`)**: `placed`, `contains`, `owns`, `paid_by`, `uses_device`, `uses_ip`, `ships_to`, `reviewed`.
+- **Backend Graph APIs (`/api/admin/fraud-network`, `@PreAuthorize("hasRole('ADMIN')")`)**:
+  - `GET /summary`, `GET /graph`, `GET /search?q=`, `GET /entities/{entityId}`, `GET /entities/{entityId}/neighbors?depth=`, `GET /clusters`, `GET /analytics`, `GET /path?source=&target=&mode=`, `POST /validate`
+  - Investigation workflow: `GET /investigations`, `POST /investigations`, `PATCH /investigations/{id}/status`, `POST /investigations/{id}/notes`, `POST /investigations/{id}/timeline`
+- **Rendering & Performance**:
+  - **SVG Renderer**: Viewport-culled SVG nodes/edges with interactive selection and label collision handling.
+  - **Canvas2D Renderer**: High-scale `<canvas>` rendering paired with a synchronized `VirtualFocusOverlay` (`role="button"`, `tabIndex={0}`, `aria-label`, `aria-pressed`) so keyboard users and screen readers retain full node focus parity.
+  - **Barnes-Hut Quadtree Layout**: Reusable-buffer Barnes-Hut repulsion in `fraudNetworkLayout.worker.js` (`10,000`-node layout `225.98 ms` median in Sprint 73).
+  - **Search-to-Focus**: Local indexed/filtered search (`0.806 ms` 10k-node median), Next/Prev/Clear result cycling, pan/zoom centering (`0 px` drift), and live screen-reader announcements (`sr-only`).
+  - **Worker Error Fallback**: Cancellation of stale requests and automatic fallback to `sync-fallback` layout mode if the Web Worker fails or times out.

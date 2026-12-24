@@ -18,6 +18,11 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     @Query("SELECT p FROM Payment p JOIN FETCH p.order WHERE p.customer.id = :customerId ORDER BY p.createdAt DESC")
     List<Payment> findByCustomerIdOrderByCreatedAtDesc(@Param("customerId") Long customerId);
 
+    @Query("SELECT COUNT(p) FROM Payment p WHERE p.customer.id = :customerId AND p.paymentStatus = :status AND p.createdAt >= :after")
+    long countByCustomerIdAndPaymentStatusAndCreatedAtAfter(@Param("customerId") Long customerId,
+                                                           @Param("status") PaymentStatus status,
+                                                           @Param("after") java.time.Instant after);
+
     Optional<Payment> findFirstByOrderIdOrderByCreatedAtDesc(Long orderId);
 
     default Optional<Payment> findByOrderId(Long orderId) {
@@ -31,6 +36,10 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     Optional<Payment> findByProviderOrderId(String providerOrderId);
 
     Optional<Payment> findByProviderPaymentId(String providerPaymentId);
+
+    /** The order's ID only, so its row can be locked before the payment is read. */
+    @Query("SELECT p.order.id FROM Payment p WHERE p.providerOrderId = :providerOrderId")
+    Optional<Long> findOrderIdByProviderOrderId(@Param("providerOrderId") String providerOrderId);
 
     Optional<Payment> findFirstByOrderIdAndPaymentStatusOrderByCreatedAtDesc(Long orderId, PaymentStatus paymentStatus);
 
@@ -67,4 +76,8 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
            "GROUP BY p.paymentMethod, p.paymentStatus")
     List<PaymentDistributionProjection> findPaymentDistributionBetween(@Param("start") java.time.Instant start,
                                                                        @Param("end") java.time.Instant end);
+
+    @Query("SELECT COUNT(DISTINCT p.id) FROM Payment p JOIN p.order o JOIN o.items i " +
+           "WHERE i.seller.id = :sellerId AND p.paymentStatus = 'FAILED' AND p.createdAt >= :since")
+    long countSellerFailedPaymentsSince(@Param("sellerId") Long sellerId, @Param("since") java.time.Instant since);
 }

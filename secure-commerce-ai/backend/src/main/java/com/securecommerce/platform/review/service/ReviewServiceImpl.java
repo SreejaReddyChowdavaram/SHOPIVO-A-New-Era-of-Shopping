@@ -239,6 +239,18 @@ public class ReviewServiceImpl implements ReviewService {
 
     @Override
     @Transactional(readOnly = true)
+    public List<ReviewResponse> getCustomerReviews(User customer) {
+        if (customer == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User must be authenticated");
+        }
+        List<Review> reviews = reviewRepository.findByCustomerIdOrderByCreatedAtDesc(customer.getId());
+        return reviews.stream()
+                .map(ReviewResponse::from)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public AdminReviewSummaryResponse getAdminReviews() {
         List<Review> reviews = reviewRepository.findAllWithDetailsOrderByCreatedAtDesc();
         List<ReviewResponse> reviewResponses = reviews.stream()

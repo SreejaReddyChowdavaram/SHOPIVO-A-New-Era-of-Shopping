@@ -260,10 +260,10 @@ const CustomerReturns = () => {
 
                       {/* Step 3: Seller Approved */}
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
-                        <div style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: stage >= 3 ? (stage === 3 ? '#2563eb' : 'var(--color-primary)') : 'var(--color-bg)', border: stage < 3 ? '2px solid var(--color-border)' : 'none', color: stage >= 3 ? '#fff' : 'var(--color-text-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '0.4rem' }}>
+                        <div style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: stage >= 3 ? 'var(--color-primary)' : 'var(--color-bg)', border: stage < 3 ? '2px solid var(--color-border)' : 'none', color: stage >= 3 ? '#fff' : 'var(--color-text-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '0.4rem' }}>
                           {stage > 3 ? <CheckCircle2 size={16} /> : <CheckCircle2 size={15} />}
                         </div>
-                        <span style={{ fontSize: '0.75rem', fontWeight: stage === 3 ? '800' : '600', color: stage === 3 ? '#1d4ed8' : (stage > 3 ? 'var(--color-text-primary)' : 'var(--color-text-muted)') }}>
+                        <span style={{ fontSize: '0.75rem', fontWeight: stage === 3 ? '800' : '600', color: stage >= 3 ? 'var(--color-text-primary)' : 'var(--color-text-muted)' }}>
                           Seller Approved
                         </span>
                         <span style={{ fontSize: '0.65rem', color: 'var(--color-text-muted)' }}>

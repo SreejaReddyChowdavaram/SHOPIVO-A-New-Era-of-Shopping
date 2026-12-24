@@ -32,6 +32,7 @@ import {
   updateAdminOrderStatus,
   cancelAdminOrder
 } from '@/services/orderService'
+import { getOrderRiskScore } from '@/services/fraudService'
 
 const STEPS = [
   { key: 'PENDING',    label: 'Placed',      icon: Clock },
@@ -56,6 +57,7 @@ const AdminOrderDetails = () => {
   const { id } = useParams()
   const navigate = useNavigate()
   const [order, setOrder] = useState(null)
+  const [fraudScore, setFraudScore] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
@@ -72,6 +74,7 @@ const AdminOrderDetails = () => {
       const data = await getAdminOrderDetails(id)
       setOrder(data)
       setSelectedStatus(data.status)
+      getOrderRiskScore(id).then(score => setFraudScore(score)).catch(() => {})
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'Failed to load order platform details')
     } finally {
@@ -216,6 +219,27 @@ const AdminOrderDetails = () => {
             }}>
               {badge.label}
             </span>
+            {fraudScore && (
+              <span
+                onClick={() => navigate(`/admin/fraud-investigation?userId=${order.customer?.id || ''}`)}
+                title={fraudScore.riskFactors?.map(f => `${f.factorName} (+${f.scoreImpact})`).join(', ') || 'Risk Analysis'}
+                style={{
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  padding: '0.35rem 0.75rem',
+                  borderRadius: 'var(--radius-full)',
+                  fontSize: '0.8125rem',
+                  fontWeight: '700',
+                  background: fraudScore.riskLevel === 'CRITICAL' || fraudScore.riskLevel === 'HIGH' ? '#fee2e2' : fraudScore.riskLevel === 'MEDIUM' ? '#fef3c7' : '#e0f2fe',
+                  color: fraudScore.riskLevel === 'CRITICAL' || fraudScore.riskLevel === 'HIGH' ? '#dc2626' : fraudScore.riskLevel === 'MEDIUM' ? '#d97706' : '#0284c7',
+                  border: '1px solid currentColor'
+                }}
+              >
+                <ShieldCheck size={14} /> Risk: {fraudScore.riskScore}/100 ({fraudScore.riskLevel})
+              </span>
+            )}
           </div>
           <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem', margin: 0 }}>
             Created: <strong style={{ color: 'var(--color-text-primary)' }}>{formatDate(order.createdAt)}</strong>

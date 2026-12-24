@@ -1,0 +1,9 @@
+# Centralized isolated PostgreSQL integration-test profile.
+# Intended to be paired with the 'e2e' profile (@ActiveProfiles({"e2e", "postgres-e2e-test"})),
+# preserving E2eDatabaseIsolationGuard, Flyway validation, and ML/live-payment blocks.
+spring:
+  datasource:
+    url: ${PG_TEST_DB_URL:jdbc:postgresql://127.0.0.1:55432/e2e_test}
+    username: ${PG_TEST_DB_USERNAME:shopivo_e2e}
+    password: ${PG_TEST_DB_PASSWORD:shopivo_e2e_pass}
+    driver-class-name: org.postgresql.Driver

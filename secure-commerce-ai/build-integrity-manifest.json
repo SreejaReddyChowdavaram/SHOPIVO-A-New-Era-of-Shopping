@@ -1,0 +1,24 @@
+﻿{
+    "generatedAtUtc":  "2026-11-28T05:52:16.0916896Z",
+    "publishStatus":  "LOCAL_ONLY_NOT_PUBLISHED",
+    "artifacts":  [
+                      {
+                          "component":  "backend-jar",
+                          "file":  "platform-0.0.1-SNAPSHOT.jar",
+                          "bytes":  73664997,
+                          "sha256":  "AD333083DFA7CF81879AD498D8171E199EDC4CEC10135D2A23DD34FD26735A8A"
+                      },
+                      {
+                          "component":  "frontend-entry-html",
+                          "file":  "dist/index.html",
+                          "bytes":  2325,
+                          "sha256":  "CB0B101A79A62E48B85FBC874382674DAEF555B4C9D0AA42843A4A7A7EB4A9B6"
+                      },
+                      {
+                          "component":  "frontend-main-js",
+                          "file":  "dist/assets/index-CufFQnI3.js",
+                          "bytes":  459943,
+                          "sha256":  "6AA34FE7837C96FEE76D6DB0D0344B9DDF9B8EAC19E82EC6C06D06D8BAA6B1CA"
+                      }
+                  ]
+}

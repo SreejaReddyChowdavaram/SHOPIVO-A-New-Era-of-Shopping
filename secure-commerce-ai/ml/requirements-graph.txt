@@ -1,0 +1,6 @@
+# SHOPIVO Sprint 41 — Research-Only Graph & GNN Dependencies
+# Keep separate from ml/inference/requirements-inference.txt so production
+# inference container size is unaffected. CPU execution is fully supported.
+torch>=2.3.0
+torch-geometric>=2.5.0
+networkx>=3.2.0

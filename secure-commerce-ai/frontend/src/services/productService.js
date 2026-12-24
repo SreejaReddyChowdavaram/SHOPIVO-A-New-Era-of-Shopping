@@ -15,12 +15,36 @@ import api from './api'
 
 // ─── Customer / Public ───────────────────────────────────────
 
-export const getProducts = async ({ page = 0, size = 12, categoryId, search } = {}) => {
+export const getProducts = async ({
+  page = 0,
+  size = 12,
+  categoryId,
+  search,
+  minPrice,
+  maxPrice,
+  minRating,
+  inStock,
+  sortBy,
+} = {}) => {
   const params = { page, size }
   if (categoryId) params.categoryId = categoryId
-  if (search)     params.search     = search
+  if (search) params.search = search
+  if (minPrice !== undefined && minPrice !== null) params.minPrice = minPrice
+  if (maxPrice !== undefined && maxPrice !== null) params.maxPrice = maxPrice
+  if (minRating) params.minRating = minRating
+  if (inStock) params.inStock = inStock
+  if (sortBy) params.sortBy = sortBy
+
   const res = await api.get('/products', { params })
-  return res.data.data   // unwrap ApiResponse<Page<ProductResponse>>
+  return res.data.data // unwrap ApiResponse<Page<ProductResponse>>
+}
+
+export const getSearchSuggestions = async (q, limit = 6) => {
+  if (!q || q.trim().length < 2) {
+    return { querySuggestions: [], matchingCategories: [], productPreviews: [] }
+  }
+  const res = await api.get('/products/search/suggestions', { params: { q: q.trim(), limit } })
+  return res.data.data
 }
 
 export const getProductById = async (id) => {

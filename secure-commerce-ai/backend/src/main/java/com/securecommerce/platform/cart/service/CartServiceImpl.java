@@ -46,8 +46,7 @@ public class CartServiceImpl implements CartService {
 
     @Override
     public CartResponse getCart(Long userId) {
-        Cart cart = cartRepository.findByUserId(userId)
-                .orElseGet(() -> createEmptyCart(userId));
+        Cart cart = getOrCreateCart(userId);
         return CartResponse.from(cart);
     }
 
@@ -55,8 +54,7 @@ public class CartServiceImpl implements CartService {
 
     @Override
     public CartResponse addItem(Long userId, CartItemRequest request) {
-        Cart cart = cartRepository.findByUserId(userId)
-                .orElseGet(() -> createEmptyCart(userId));
+        Cart cart = getOrCreateCart(userId);
 
         Product product = productRepository.findById(request.productId())
                 .orElseThrow(() -> new ResponseStatusException(
@@ -163,12 +161,18 @@ public class CartServiceImpl implements CartService {
 
     // ─── Private Helpers ─────────────────────────────────────
 
-    private Cart createEmptyCart(Long userId) {
-        User user = userRepository.findById(userId)
+    private Cart getOrCreateCart(Long userId) {
+        return cartRepository.findByUserId(userId)
+                .orElseGet(() -> createEmptyCartSafely(userId));
+    }
+
+    private Cart createEmptyCartSafely(Long userId) {
+        // Lock the user row to serialize concurrent cold-start cart initialization for the same user
+        User user = userRepository.findByIdWithLock(userId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "User not found"));
-        Cart cart = Cart.builder().user(user).build();
-        return cartRepository.save(cart);
+        return cartRepository.findByUserId(userId)
+                .orElseGet(() -> cartRepository.save(Cart.builder().user(user).build()));
     }
 
     /**

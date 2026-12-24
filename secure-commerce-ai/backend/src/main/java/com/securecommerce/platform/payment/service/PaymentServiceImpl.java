@@ -30,6 +30,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -184,7 +185,8 @@ public class PaymentServiceImpl implements PaymentService {
         User customer = userRepository.findById(customerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer not found"));
 
-        Order order = orderRepository.findById(request.orderId())
+        // Every path that confirms an order takes this lock first, so confirmations of one order are serial.
+        Order order = orderRepository.findByIdForUpdate(request.orderId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
 
         if (!order.getCustomer().getId().equals(customerId)) {
@@ -195,22 +197,29 @@ public class PaymentServiceImpl implements PaymentService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot verify payment for a cancelled order");
         }
 
+        // The signature only proves that a payment belongs to a gateway order. That the gateway order was
+        // created for THIS order is known only from our own record of having created it.
+        Payment payment = paymentRepository.findByProviderOrderId(request.razorpayOrderId())
+                .filter(p -> p.getOrder().getId().equals(order.getId()))
+                .orElseThrow(() -> {
+                    log.error("Rejected payment verification for order #{}: the gateway order was not created for it", order.getId());
+                    return new ResponseStatusException(HttpStatus.BAD_REQUEST, "This payment does not belong to the order");
+                });
+
         // Authoritative backend payment session expiry validation
         if (order.getStatus() == OrderStatus.PENDING && order.getPaymentExpiresAt() != null && order.getPaymentExpiresAt().isBefore(Instant.now())) {
-            Optional<Payment> initiatedPayment = paymentRepository.findByProviderOrderId(request.razorpayOrderId());
-            initiatedPayment.ifPresent(p -> {
-                if (p.getPaymentStatus() == PaymentStatus.INITIATED) {
-                    p.setPaymentStatus(PaymentStatus.FAILED);
-                    p.setFailureReason("Payment session expired. Please generate a new payment QR code.");
-                    paymentRepository.save(p);
-                }
-            });
+            if (payment.getPaymentStatus() == PaymentStatus.INITIATED) {
+                payment.setPaymentStatus(PaymentStatus.FAILED);
+                payment.setFailureReason("Payment session expired. Please generate a new payment QR code.");
+                paymentRepository.save(payment);
+            }
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Payment session expired. Please generate a new payment QR code.");
         }
 
         // Check if already paid with same payment ID (idempotent retry)
-        Optional<Payment> existingSuccessOpt = paymentRepository.findByOrderId(order.getId());
-        if (existingSuccessOpt.isPresent() && existingSuccessOpt.get().getPaymentStatus() == PaymentStatus.SUCCESS) {
+        Optional<Payment> existingSuccessOpt = paymentRepository
+                .findFirstByOrderIdAndPaymentStatusOrderByCreatedAtDesc(order.getId(), PaymentStatus.SUCCESS);
+        if (existingSuccessOpt.isPresent()) {
             Payment p = existingSuccessOpt.get();
             if (request.razorpayPaymentId().equals(p.getProviderPaymentId())) {
                 log.info("Idempotent verify hit for order #{} and paymentId {}", order.getId(), request.razorpayPaymentId());
@@ -218,6 +227,16 @@ public class PaymentServiceImpl implements PaymentService {
             } else {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Order has already been paid with a different payment ID");
             }
+        }
+
+        // Refunded and cancelled payments are final; replaying their callback must not revive them
+        if (payment.getPaymentStatus() != PaymentStatus.INITIATED && payment.getPaymentStatus() != PaymentStatus.FAILED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This payment can no longer be confirmed");
+        }
+
+        if (isUsedByAnotherPayment(request.razorpayPaymentId(), payment)) {
+            log.error("Rejected payment verification for order #{}: the payment ID already belongs to another order", order.getId());
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This payment has already been used for another order");
         }
 
         // 1. Validate Cryptographic HMAC Signature
@@ -232,13 +251,10 @@ public class PaymentServiceImpl implements PaymentService {
                     order.getId(), request.razorpayOrderId());
 
             // Record failed attempt
-            Optional<Payment> initiatedPayment = paymentRepository.findByProviderOrderId(request.razorpayOrderId());
-            initiatedPayment.ifPresent(p -> {
-                p.setPaymentStatus(PaymentStatus.FAILED);
-                p.setFailureReason("Invalid HMAC-SHA256 signature");
-                p.setProviderSignatureVerified(false);
-                paymentRepository.save(p);
-            });
+            payment.setPaymentStatus(PaymentStatus.FAILED);
+            payment.setFailureReason("Invalid HMAC-SHA256 signature");
+            payment.setProviderSignatureVerified(false);
+            paymentRepository.save(payment);
 
             eventLoggingService.logEvent(
                     EventType.PAYMENT_FAILURE,
@@ -282,6 +298,18 @@ public class PaymentServiceImpl implements PaymentService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Payment currency must be INR");
         }
 
+        // A customer may retry on the same gateway order after a failed attempt. A FAILED payment is confirmed
+        // only for a different attempt that the gateway itself ties to this gateway order and amount.
+        if (payment.getPaymentStatus() == PaymentStatus.FAILED) {
+            boolean newAttempt = !request.razorpayPaymentId().equals(payment.getProviderPaymentId());
+            boolean attested = details.orderId() != null && !details.orderId().isBlank() && details.amountInPaise() != null;
+            if (!newAttempt || !attested) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "This payment has failed. Please start a new payment.");
+            }
+            log.warn("Payment #{} for order #{} failed earlier; confirming a new attempt attested by the gateway",
+                    payment.getId(), order.getId());
+        }
+
         // 6. Validate actual provider payment status (captured or authorized)
         String gwStatus = details.status() != null ? details.status().toLowerCase() : "";
         if ("authorized".equals(gwStatus)) {
@@ -298,12 +326,9 @@ public class PaymentServiceImpl implements PaymentService {
         final String finalGwStatus = gwStatus;
         if (!"captured".equals(finalGwStatus) && !"authorized".equals(finalGwStatus)) {
             log.warn("Payment is not in captured/authorized status: status={}", finalGwStatus);
-            Optional<Payment> initiatedPayment = paymentRepository.findByProviderOrderId(request.razorpayOrderId());
-            initiatedPayment.ifPresent(p -> {
-                p.setPaymentStatus(PaymentStatus.FAILED);
-                p.setFailureReason("Payment not captured by gateway: " + finalGwStatus);
-                paymentRepository.save(p);
-            });
+            payment.setPaymentStatus(PaymentStatus.FAILED);
+            payment.setFailureReason("Payment not captured by gateway: " + finalGwStatus);
+            paymentRepository.save(payment);
 
             eventLoggingService.logEvent(
                     EventType.PAYMENT_FAILURE,
@@ -320,18 +345,7 @@ public class PaymentServiceImpl implements PaymentService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Payment has not been captured by the gateway");
         }
 
-        // 7. Find or create payment entity to mark SUCCESS
-        Payment payment = paymentRepository.findByProviderOrderId(request.razorpayOrderId())
-                .orElseGet(() -> Payment.builder()
-                        .order(order)
-                        .customer(customer)
-                        .provider("RAZORPAY")
-                        .paymentMethod(PaymentMethod.RAZORPAY)
-                        .amount(order.getTotalAmount())
-                        .providerOrderId(request.razorpayOrderId())
-                        .build()
-                );
-
+        // 7. Mark the payment SUCCESS
         payment.setProviderPaymentId(request.razorpayPaymentId());
         payment.setProviderSignatureVerified(true);
         payment.setPaymentStatus(PaymentStatus.SUCCESS);
@@ -341,7 +355,13 @@ public class PaymentServiceImpl implements PaymentService {
         payment.setTransactionId("PAY-" + request.razorpayPaymentId());
         payment.setFailureReason(null);
 
-        Payment savedPayment = paymentRepository.save(payment);
+        Payment savedPayment;
+        try {
+            savedPayment = paymentRepository.saveAndFlush(payment);
+        } catch (DataIntegrityViolationException e) {
+            // A parallel request for another order recorded this payment ID first
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This payment has already been used for another order");
+        }
 
         eventLoggingService.logEvent(
                 EventType.PAYMENT_SUCCESS,
@@ -396,7 +416,7 @@ public class PaymentServiceImpl implements PaymentService {
         User customer = userRepository.findById(customerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer not found"));
 
-        Order order = orderRepository.findById(request.orderId())
+        Order order = orderRepository.findByIdForUpdate(request.orderId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
 
         if (!order.getCustomer().getId().equals(customerId)) {
@@ -517,13 +537,18 @@ public class PaymentServiceImpl implements PaymentService {
 
             // 4. Handle event lifecycle
             if (("payment.captured".equalsIgnoreCase(eventType) || "order.paid".equalsIgnoreCase(eventType)) && providerOrderId != null) {
-                Optional<Payment> paymentOpt = paymentRepository.findByProviderOrderId(providerOrderId);
+                Optional<Payment> paymentOpt = lockOrderAndFindPayment(providerOrderId);
                 paymentOpt.ifPresent(payment -> {
                     if (payment.getPaymentStatus() == PaymentStatus.INITIATED) {
-                        payment.setPaymentStatus(PaymentStatus.SUCCESS);
-                        if (providerPaymentId != null && !providerPaymentId.isBlank()) {
-                            payment.setProviderPaymentId(providerPaymentId);
+                        String mismatch = findCaptureMismatch(payment, paymentEntity);
+                        if (mismatch != null) {
+                            log.error("Webhook {} did not confirm payment #{}: {}", eventType, payment.getId(), mismatch);
+                            webhookEvent.setProcessingStatus("FAILED");
+                            webhookEvent.setErrorMessage(mismatch);
+                            return;
                         }
+                        payment.setPaymentStatus(PaymentStatus.SUCCESS);
+                        payment.setProviderPaymentId(providerPaymentId);
                         if (gatewayMethod != null && !gatewayMethod.isBlank()) {
                             payment.setGatewayMethod(gatewayMethod);
                         }
@@ -539,10 +564,14 @@ public class PaymentServiceImpl implements PaymentService {
                     }
                 });
             } else if ("payment.failed".equalsIgnoreCase(eventType) && providerOrderId != null) {
-                Optional<Payment> paymentOpt = paymentRepository.findByProviderOrderId(providerOrderId);
+                Optional<Payment> paymentOpt = lockOrderAndFindPayment(providerOrderId);
                 paymentOpt.ifPresent(payment -> {
                     if (payment.getPaymentStatus() == PaymentStatus.INITIATED) {
                         payment.setPaymentStatus(PaymentStatus.FAILED);
+                        // Remember which attempt failed, so that it can never be confirmed later
+                        if (findPaymentIdProblem(payment, providerPaymentId) == null) {
+                            payment.setProviderPaymentId(providerPaymentId);
+                        }
                         payment.setFailureReason(paymentEntity.path("error_description").asText("Payment failed at gateway"));
                         paymentRepository.save(payment);
                         log.info("Webhook marked payment for order #{} as FAILED", payment.getOrder().getId());
@@ -666,7 +695,7 @@ public class PaymentServiceImpl implements PaymentService {
                 // Find payment record by providerOrderId matching qrId
                 Optional<Payment> paymentOpt = Optional.empty();
                 if (qrId != null && !qrId.isBlank()) {
-                    paymentOpt = paymentRepository.findByProviderOrderId(qrId);
+                    paymentOpt = lockOrderAndFindPayment(qrId);
                 }
 
                 // If not found by qrId, check shopivo_order_id in notes
@@ -676,12 +705,21 @@ public class PaymentServiceImpl implements PaymentService {
                     if (shopivoOrderId != null && !shopivoOrderId.isBlank()) {
                         try {
                             Long ordId = Long.parseLong(shopivoOrderId);
-                            paymentOpt = paymentRepository.findFirstByOrderIdAndProviderOrderByCreatedAtDesc(ordId, "RAZORPAY");
+                            paymentOpt = orderRepository.findByIdForUpdate(ordId).flatMap(o ->
+                                    paymentRepository.findFirstByOrderIdAndProviderOrderByCreatedAtDesc(o.getId(), "RAZORPAY"));
                         } catch (NumberFormatException ignored) {}
                     }
                 }
 
                 paymentOpt.ifPresent(payment -> {
+                    String identityProblem = findPaymentIdProblem(payment, providerPaymentId);
+                    if (identityProblem != null) {
+                        log.error("QR credit did not confirm payment #{}: {}", payment.getId(), identityProblem);
+                        webhookEvent.setProcessingStatus("FAILED");
+                        webhookEvent.setErrorMessage(identityProblem);
+                        return;
+                    }
+
                     String paymentCurrency = paymentEntity.path("currency").asText("INR");
                     if (!"INR".equalsIgnoreCase(paymentCurrency)) {
                         log.error("Currency mismatch detected for QR {}: received {}, expected INR", qrId, paymentCurrency);
@@ -751,7 +789,7 @@ public class PaymentServiceImpl implements PaymentService {
                 String qrId = qrEntity.path("id").asText(null);
                 log.info("Webhook qr_code.closed received for qrId={}, eventId={}", qrId, providerEventId);
                 if (qrId != null && !qrId.isBlank()) {
-                    paymentRepository.findByProviderOrderId(qrId).ifPresent(payment -> {
+                    lockOrderAndFindPayment(qrId).ifPresent(payment -> {
                         if (payment.getPaymentStatus() == PaymentStatus.INITIATED) {
                             payment.setPaymentStatus(PaymentStatus.FAILED);
                             payment.setFailureReason("QR code closed or expired at gateway");
@@ -770,6 +808,45 @@ public class PaymentServiceImpl implements PaymentService {
             log.error("Failed to parse and process webhook payload: {}", e.getMessage(), e);
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Malformed webhook payload");
         }
+    }
+
+    /** Takes the order lock shared by every confirmation path, then reads the payment's current state. */
+    private Optional<Payment> lockOrderAndFindPayment(String providerOrderId) {
+        return paymentRepository.findOrderIdByProviderOrderId(providerOrderId)
+                .flatMap(orderRepository::findByIdForUpdate)
+                .flatMap(order -> paymentRepository.findByProviderOrderId(providerOrderId));
+    }
+
+    private boolean isUsedByAnotherPayment(String providerPaymentId, Payment payment) {
+        return paymentRepository.findByProviderPaymentId(providerPaymentId)
+                .filter(other -> !other.getId().equals(payment.getId()))
+                .isPresent();
+    }
+
+    /** Why an event's payment ID cannot identify this payment, or null if it can. */
+    private String findPaymentIdProblem(Payment payment, String providerPaymentId) {
+        if (providerPaymentId == null || providerPaymentId.isBlank()) {
+            return "Payment ID missing";
+        }
+        return isUsedByAnotherPayment(providerPaymentId, payment) ? "Payment ID already used by another payment" : null;
+    }
+
+    /** Why a captured-payment event must not confirm this payment, or null if it matches. */
+    private String findCaptureMismatch(Payment payment, JsonNode paymentEntity) {
+        String identityProblem = findPaymentIdProblem(payment, paymentEntity.path("id").asText(null));
+        if (identityProblem != null) {
+            return identityProblem;
+        }
+        String currency = paymentEntity.path("currency").asText("");
+        if (!"INR".equalsIgnoreCase(currency)) {
+            return "Currency mismatch: received " + currency + ", expected INR";
+        }
+        long expectedPaise = payment.getAmount().multiply(BigDecimal.valueOf(100)).longValue();
+        long receivedPaise = paymentEntity.path("amount").asLong(0L);
+        if (receivedPaise != expectedPaise) {
+            return "Amount mismatch: received " + receivedPaise + " paise, expected " + expectedPaise;
+        }
+        return null;
     }
 
     @Override
@@ -895,7 +972,9 @@ public class PaymentServiceImpl implements PaymentService {
         // 7. Persist / update Payment record for standalone QR session
         Optional<Payment> existingPaymentOpt = paymentRepository.findFirstByOrderIdAndProviderOrderByCreatedAtDesc(order.getId(), "RAZORPAY");
         Payment payment;
-        if (existingPaymentOpt.isPresent() && existingPaymentOpt.get().getPaymentStatus() == PaymentStatus.INITIATED) {
+        // A row that carries a gateway order keeps it: the customer may still complete that checkout
+        if (existingPaymentOpt.isPresent() && existingPaymentOpt.get().getPaymentStatus() == PaymentStatus.INITIATED
+                && !String.valueOf(existingPaymentOpt.get().getProviderOrderId()).startsWith("order_")) {
             payment = existingPaymentOpt.get();
             payment.setProviderOrderId(gwQr.qrCodeId());
             payment.setGatewayMethod("upi_qr");

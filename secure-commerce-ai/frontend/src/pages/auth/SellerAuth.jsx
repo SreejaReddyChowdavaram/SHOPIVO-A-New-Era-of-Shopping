@@ -20,6 +20,8 @@ import {
   EyeOff,
   User,
   Building,
+  Phone,
+  Check,
   ArrowRight,
   ArrowLeft,
   AlertCircle,
@@ -82,10 +84,11 @@ export default function SellerAuth() {
     firstName: '',
     lastName: '',
     email: '',
+    phoneNumber: '',
     storeName: '',
     password: '',
     confirmPassword: '',
-    agreeTerms: true,
+    agreeTerms: false,
   })
 
   const [showPassword, setShowPassword] = useState(false)
@@ -149,8 +152,29 @@ export default function SellerAuth() {
       setError('Please provide a valid business email address.')
       return
     }
+    if (!signUpData.phoneNumber.trim()) {
+      setError('Please provide your contact phone number.')
+      return
+    }
+    const cleanPhone = signUpData.phoneNumber.replace(/\D/g, '')
+    if (cleanPhone.length !== 10) {
+      setError('Phone number must be exactly 10 digits.')
+      return
+    }
     if (!signUpData.password || signUpData.password.length < 8) {
       setError('Password must be at least 8 characters long.')
+      return
+    }
+    if (!/[A-Z]/.test(signUpData.password)) {
+      setError('Password must contain at least one uppercase letter (A-Z).')
+      return
+    }
+    if (!/[0-9]/.test(signUpData.password)) {
+      setError('Password must contain at least one number (0-9).')
+      return
+    }
+    if (!/[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?`~]/.test(signUpData.password)) {
+      setError('Password must contain at least one special character (e.g. @, #, $, %).')
       return
     }
     if (signUpData.password !== signUpData.confirmPassword) {
@@ -168,6 +192,7 @@ export default function SellerAuth() {
         firstName: signUpData.firstName.trim(),
         lastName: signUpData.lastName.trim(),
         email: signUpData.email.trim(),
+        phoneNumber: signUpData.phoneNumber.trim(),
         password: signUpData.password,
         role: 'SELLER',
       })
@@ -802,6 +827,56 @@ export default function SellerAuth() {
                 </div>
               </div>
 
+              {/* Phone Number Field */}
+              <div style={{ marginBottom: '1.125rem' }}>
+                <label
+                  htmlFor="seller-signup-phone"
+                  style={{
+                    display: 'block',
+                    fontSize: '0.8125rem',
+                    fontWeight: 600,
+                    marginBottom: '0.4rem',
+                    color: 'var(--color-text-primary)',
+                  }}
+                >
+                  Phone Number (10 digits)
+                </label>
+                <div style={{ position: 'relative' }}>
+                  <Phone
+                    size={16}
+                    style={{
+                      position: 'absolute',
+                      left: '0.875rem',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      color: 'var(--color-text-muted)',
+                    }}
+                  />
+                  <input
+                    id="seller-signup-phone"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    required
+                    value={signUpData.phoneNumber}
+                    onChange={(e) => setSignUpData({ ...signUpData, phoneNumber: e.target.value.replace(/\D/g, '').slice(0, 10) })}
+                    placeholder="9876543210"
+                    style={{
+                      width: '100%',
+                      padding: '0.75rem 0.875rem 0.75rem 2.5rem',
+                      borderRadius: '8px',
+                      border: '1px solid var(--color-border)',
+                      backgroundColor: 'var(--color-bg)',
+                      color: 'var(--color-text-primary)',
+                      fontSize: '0.875rem',
+                      outline: 'none',
+                    }}
+                    onFocus={(e) => (e.target.style.borderColor = 'var(--color-primary)')}
+                    onBlur={(e) => (e.target.style.borderColor = 'var(--color-border)')}
+                  />
+                </div>
+              </div>
+
               <div style={{ marginBottom: '1.125rem' }}>
                 <label
                   htmlFor="seller-signup-password"
@@ -813,7 +888,7 @@ export default function SellerAuth() {
                     color: 'var(--color-text-primary)',
                   }}
                 >
-                  Password (min 8 characters)
+                  Password
                 </label>
                 <div style={{ position: 'relative' }}>
                   <Lock
@@ -863,6 +938,67 @@ export default function SellerAuth() {
                   >
                     {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
+                </div>
+
+                {/* Password Criteria Checklist */}
+                <div
+                  style={{
+                    marginTop: '0.5rem',
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: '0.35rem 0.5rem',
+                    fontSize: '0.72rem',
+                    fontFamily: 'var(--font-sans)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                      color: signUpData.password.length >= 8 ? '#00C982' : 'var(--color-text-muted)',
+                      transition: 'color 0.15s ease',
+                    }}
+                  >
+                    <Check size={12} strokeWidth={signUpData.password.length >= 8 ? 3 : 2} />
+                    <span>8+ characters</span>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                      color: /[A-Z]/.test(signUpData.password) ? '#00C982' : 'var(--color-text-muted)',
+                      transition: 'color 0.15s ease',
+                    }}
+                  >
+                    <Check size={12} strokeWidth={/[A-Z]/.test(signUpData.password) ? 3 : 2} />
+                    <span>1 uppercase (A-Z)</span>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                      color: /[0-9]/.test(signUpData.password) ? '#00C982' : 'var(--color-text-muted)',
+                      transition: 'color 0.15s ease',
+                    }}
+                  >
+                    <Check size={12} strokeWidth={/[0-9]/.test(signUpData.password) ? 3 : 2} />
+                    <span>1 number (0-9)</span>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                      color: /[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?`~]/.test(signUpData.password) ? '#00C982' : 'var(--color-text-muted)',
+                      transition: 'color 0.15s ease',
+                    }}
+                  >
+                    <Check size={12} strokeWidth={/[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?`~]/.test(signUpData.password) ? 3 : 2} />
+                    <span>1 special (@, #, $, etc.)</span>
+                  </div>
                 </div>
               </div>
 

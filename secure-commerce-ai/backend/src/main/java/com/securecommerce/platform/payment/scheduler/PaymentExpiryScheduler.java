@@ -49,8 +49,8 @@ public class PaymentExpiryScheduler {
 
         int count = 0;
         for (Order order : expiredOrders) {
-            // Guard: Double check status to guarantee idempotency
-            if (order.getStatus() != OrderStatus.PENDING) {
+            // Guard: the row may have been confirmed since it was read; claim it atomically
+            if (orderRepository.cancelIfPending(order.getId()) == 0) {
                 continue;
             }
 

@@ -52,6 +52,7 @@ public class SecurityConfig {
 
     private final JwtAuthFilter jwtAuthFilter;
     private final RateLimitingFilter rateLimitingFilter;
+    private final org.springframework.beans.factory.ObjectProvider<com.securecommerce.platform.fraud.service.ResearchSecurityService> researchSecurityServiceProvider;
 
     @org.springframework.beans.factory.annotation.Value("${app.cors.allowed-origins:http://localhost:5173}")
     private String configuredCorsOrigins;
@@ -63,8 +64,30 @@ public class SecurityConfig {
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .sessionManagement(session ->
                 session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .headers(headers -> headers
+                .contentTypeOptions(org.springframework.security.config.Customizer.withDefaults())
+                .frameOptions(frame -> frame.deny())
+                .referrerPolicy(ref -> ref.policy(org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN))
+                .permissionsPolicy(perm -> perm.policy("geolocation=(), microphone=(), camera=()"))
+            )
             .exceptionHandling(exceptions -> exceptions
-                .authenticationEntryPoint(new org.springframework.security.web.authentication.HttpStatusEntryPoint(org.springframework.http.HttpStatus.UNAUTHORIZED)))
+                .authenticationEntryPoint(new org.springframework.security.web.authentication.HttpStatusEntryPoint(org.springframework.http.HttpStatus.UNAUTHORIZED))
+                .accessDeniedHandler((request, response, accessDeniedException) -> {
+                    String path = request.getRequestURI();
+                    if (path != null && path.contains("/admin/fraud")) {
+                        var sec = researchSecurityServiceProvider.getIfAvailable();
+                        if (sec != null) {
+                            String actor = request.getUserPrincipal() != null ? request.getUserPrincipal().getName() : "anonymous";
+                            sec.recordEvent("ACCESS_DENIED", "AUTHORIZATION_FAILURE", actor,
+                                    request.getMethod() + " " + path, "RESEARCH_ENDPOINT", path, "DENIED",
+                                    "Non-admin access attempt blocked");
+                        }
+                    }
+                    response.setStatus(jakarta.servlet.http.HttpServletResponse.SC_FORBIDDEN);
+                    response.setContentType("application/json");
+                    response.getWriter().write("{\"status\":403,\"error\":\"Forbidden\",\"message\":\"Access denied\"}");
+                })
+            )
             .authorizeHttpRequests(auth -> auth
                 // ── Public: Root and Auth ────────────────────────
                 .requestMatchers("/").permitAll()
@@ -72,15 +95,18 @@ public class SecurityConfig {
                 .requestMatchers("/auth/**").permitAll()
                 .requestMatchers("/payments/webhook", "/payments/webhook/**").permitAll()
 
-                // ── Public: Product browse, categories, reviews and uploaded images ────────
+                // ── Public: Product browse, categories, reviews, recommendations and uploaded images ────────
                 // Customers (even logged-out guests) can browse products, reviews and view uploaded images
                 .requestMatchers(org.springframework.http.HttpMethod.GET, "/products/**").permitAll()
                 .requestMatchers(org.springframework.http.HttpMethod.GET, "/categories/**").permitAll()
                 .requestMatchers(org.springframework.http.HttpMethod.GET, "/reviews/product/**").permitAll()
+                .requestMatchers(org.springframework.http.HttpMethod.GET, "/recommendations/**").permitAll()
+                .requestMatchers(org.springframework.http.HttpMethod.POST, "/recommendations/track").permitAll()
                 .requestMatchers(org.springframework.http.HttpMethod.GET, "/uploads/**").permitAll()
 
-                // ── Health check ──────────────────────────────────
+                // ── Health & Metrics ──────────────────────────────
                 .requestMatchers("/actuator/health").permitAll()
+                .requestMatchers("/actuator/health/**", "/actuator/metrics", "/actuator/metrics/**", "/actuator/info").hasRole("ADMIN")
 
                 // ── Seller-only endpoints ─────────────────────────
                 .requestMatchers("/seller", "/seller/**").hasRole("SELLER")

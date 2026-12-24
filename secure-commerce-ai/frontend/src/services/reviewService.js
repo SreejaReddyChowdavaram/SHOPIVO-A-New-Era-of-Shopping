@@ -29,6 +29,11 @@ export const deleteReview = async (reviewId) => {
   return res.data.data
 }
 
+export const getMyReviews = async () => {
+  const res = await api.get('/reviews/my')
+  return res.data.data
+}
+
 export const getSellerReviews = async () => {
   const res = await api.get('/reviews/seller')
   return res.data.data
@@ -50,6 +55,7 @@ export default {
   createReview,
   updateReview,
   deleteReview,
+  getMyReviews,
   getSellerReviews,
   getAdminReviews,
   deleteAdminReview,

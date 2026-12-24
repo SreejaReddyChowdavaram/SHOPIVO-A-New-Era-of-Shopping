@@ -36,6 +36,7 @@ import {
   Loader2
 } from 'lucide-react'
 import { getProductById, getProducts } from '@/services/productService'
+import { getSimilarProducts, getFrequentlyBoughtTogether } from '@/services/recommendationService'
 import {
   getProductReviews,
   checkReviewEligibility,
@@ -63,6 +64,8 @@ const ProductDetails = () => {
   const [error, setError] = useState(null)
   const [similarProducts, setSimilarProducts] = useState([])
   const [similarLoading, setSimilarLoading] = useState(false)
+  const [fbtProducts, setFbtProducts] = useState([])
+  const [fbtAdding, setFbtAdding] = useState(false)
   const [recentlyViewed, setRecentlyViewed] = useState([])
 
   // Purchase Actions States
@@ -158,18 +161,17 @@ const ProductDetails = () => {
           // ignore localStorage access issues
         }
 
-        // Fetch similar products in the same category if categoryId exists
-        if (data.categoryId) {
-          setSimilarLoading(true)
-          getProducts({ categoryId: data.categoryId, size: 5 })
-            .then((res) => {
-              const items = res?.content || (Array.isArray(res) ? res : [])
-              const related = items.filter((p) => p.id !== data.id).slice(0, 4)
-              setSimilarProducts(related)
-            })
-            .catch(() => setSimilarProducts([]))
-            .finally(() => setSimilarLoading(false))
-        }
+        // Fetch similar products via recommendation engine
+        setSimilarLoading(true)
+        getSimilarProducts(data.id, 4)
+          .then((items) => setSimilarProducts(Array.isArray(items) ? items : []))
+          .catch(() => setSimilarProducts([]))
+          .finally(() => setSimilarLoading(false))
+
+        // Fetch frequently bought together items
+        getFrequentlyBoughtTogether([data.id], 3)
+          .then((items) => setFbtProducts(Array.isArray(items) ? items : []))
+          .catch(() => setFbtProducts([]))
       })
       .catch((err) => {
         setError(err.response?.data?.message || err.message || 'Product not found')
@@ -1470,6 +1472,42 @@ const ProductDetails = () => {
           </div>
         </div>
       </div>
+
+      {/* 5B. Frequently Bought Together Bundle */}
+      {fbtProducts.length > 0 && (
+        <div
+          style={{
+            marginTop: '2rem',
+            backgroundColor: 'var(--color-surface)',
+            border: '1px solid var(--color-border)',
+            borderRadius: 'var(--radius-md)',
+            padding: '1.25rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem' }}>
+            <Sparkles size={18} color="var(--color-primary)" />
+            <h2 style={{ fontSize: '1.125rem', fontWeight: '700', color: 'var(--color-text-primary)', margin: 0 }}>
+              Frequently Bought Together
+            </h2>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+              gap: '1rem',
+            }}
+          >
+            {fbtProducts.map((fbt) => (
+              <ProductCard
+                key={fbt.id}
+                product={fbt}
+                onAddToCart={currentUser ? (prodId) => cartAdd(prodId, 1).then((cart) => dispatch(updateCartSummary({ itemCount: cart.totalItems, subtotal: cart.subtotal }))) : null}
+              />
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* 6. Similar Products Section */}
       {similarProducts.length > 0 && (

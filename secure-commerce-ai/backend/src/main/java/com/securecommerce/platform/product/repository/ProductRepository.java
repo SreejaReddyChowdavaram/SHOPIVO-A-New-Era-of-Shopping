@@ -1,9 +1,11 @@
 package com.securecommerce.platform.product.repository;
 
 import com.securecommerce.platform.product.entity.Product;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -13,6 +15,13 @@ import java.util.Optional;
 
 @Repository
 public interface ProductRepository extends JpaRepository<Product, Long> {
+
+    /**
+     * Concurrency-safe fetch with pessimistic write lock for inventory operations.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Product p WHERE p.id = :id")
+    Optional<Product> findByIdWithLock(@Param("id") Long id);
 
     /**
      * Customer browse: APPROVED products, optional category filter, optional text search.
@@ -86,4 +95,29 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
     long countBySellerIdAndStatus(Long sellerId, Product.Status status);
 
     long countByStatus(Product.Status status);
+
+    @Query("SELECT p FROM Product p LEFT JOIN FETCH p.category c LEFT JOIN FETCH p.seller s " +
+           "WHERE p.status = 'APPROVED' " +
+           "AND (:categoryId IS NULL OR c.id = :categoryId) " +
+           "AND (:minPrice IS NULL OR p.price >= :minPrice) " +
+           "AND (:maxPrice IS NULL OR p.price <= :maxPrice) " +
+           "AND (:inStock IS FALSE OR p.stockQuantity > 0)")
+    List<Product> findApprovedForSearch(
+            @Param("categoryId") Long categoryId,
+            @Param("minPrice") java.math.BigDecimal minPrice,
+            @Param("maxPrice") java.math.BigDecimal maxPrice,
+            @Param("inStock") boolean inStock
+    );
+
+    @Query("SELECT p FROM Product p LEFT JOIN FETCH p.category c LEFT JOIN FETCH p.seller s " +
+           "WHERE p.status = 'APPROVED' AND p.stockQuantity > 0")
+    List<Product> findAllApprovedInStock();
+
+    @Query("SELECT p FROM Product p LEFT JOIN FETCH p.category c LEFT JOIN FETCH p.seller s " +
+           "WHERE p.status = 'APPROVED' AND p.stockQuantity > 0 AND c.id = :categoryId")
+    List<Product> findApprovedInStockByCategoryId(@Param("categoryId") Long categoryId);
+
+    @Query("SELECT p FROM Product p LEFT JOIN FETCH p.category c LEFT JOIN FETCH p.seller s " +
+           "WHERE p.status = 'APPROVED' AND p.id IN :ids")
+    List<Product> findApprovedByIds(@Param("ids") List<Long> ids);
 }

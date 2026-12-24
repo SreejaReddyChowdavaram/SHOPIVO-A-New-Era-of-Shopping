@@ -69,10 +69,10 @@ public class Payment {
     @Builder.Default
     private String paymentGateway = "RAZORPAY";
 
-    @Column(name = "provider_order_id", length = 100)
+    @Column(name = "provider_order_id", unique = true, length = 100)
     private String providerOrderId;
 
-    @Column(name = "provider_payment_id", length = 100)
+    @Column(name = "provider_payment_id", unique = true, length = 100)
     private String providerPaymentId;
 
     @Column(name = "provider_signature_verified", nullable = false)
@@ -98,4 +98,9 @@ public class Payment {
     @UpdateTimestamp
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    /** A stale copy of this row (polling, QR cancellation, expiry sweep) cannot overwrite a confirmation. */
+    @Version
+    @Column(nullable = false)
+    private Long version;
 }

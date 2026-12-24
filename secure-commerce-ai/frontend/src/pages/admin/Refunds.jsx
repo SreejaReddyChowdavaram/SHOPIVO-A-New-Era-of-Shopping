@@ -86,7 +86,7 @@ export const AdminRefunds = () => {
     }
     if (s === 'SELLER_APPROVED' || req.status === 'APPROVED') {
       return (
-        <span className="badge" style={{ backgroundColor: 'rgba(59, 130, 246, 0.15)', color: '#2563eb', border: '1px solid rgba(59, 130, 246, 0.3)', fontWeight: 600, padding: '0.25rem 0.6rem', borderRadius: '9999px', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.75rem' }}>
+        <span className="badge" style={{ backgroundColor: 'rgba(0, 201, 130, 0.15)', color: 'var(--color-primary-emerald, #00C982)', border: '1px solid rgba(0, 201, 130, 0.3)', fontWeight: 600, padding: '0.25rem 0.6rem', borderRadius: '9999px', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.75rem' }}>
           <CheckCircle2 size={12} /> Seller Approved
         </span>
       )
@@ -160,11 +160,11 @@ export const AdminRefunds = () => {
           </div>
         </div>
 
-        <div className="card" style={{ padding: '1.1rem 1.25rem', borderLeft: '4px solid #3b82f6' }}>
-          <div style={{ fontSize: '0.75rem', fontWeight: '700', textTransform: 'uppercase', color: '#1d4ed8', marginBottom: '0.25rem' }}>
+        <div className="card" style={{ padding: '1.1rem 1.25rem', borderLeft: '4px solid var(--color-primary)' }}>
+          <div style={{ fontSize: '0.75rem', fontWeight: '700', textTransform: 'uppercase', color: 'var(--color-primary-emerald, var(--color-primary))', marginBottom: '0.25rem' }}>
             Seller Approved
           </div>
-          <div style={{ fontSize: '1.65rem', fontWeight: '800', color: '#1d4ed8' }}>
+          <div style={{ fontSize: '1.65rem', fontWeight: '800', color: 'var(--color-text-primary)' }}>
             {data.approvedRefunds}
           </div>
           <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)', marginTop: '0.2rem' }}>

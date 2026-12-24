@@ -129,10 +129,12 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
   endpoint:
     health:
       show-details: when-authorized
+      probes:
+        enabled: true
   health:
     mail:
       enabled: false
@@ -179,6 +181,7 @@ app:
     otp-expiry-minutes: ${OTP_EXPIRY_MINUTES:10}
     resend-cooldown-seconds: ${OTP_RESEND_COOLDOWN_SECONDS:60}
     max-attempts: ${OTP_MAX_ATTEMPTS:5}
+    max-challenges-per-hour: ${OTP_MAX_CHALLENGES_PER_HOUR:5}   # per account
 
   # Rate Limiting Configuration (Authentication Endpoints)
   rate-limit:
@@ -188,4 +191,22 @@ app:
       login-window-seconds: ${RATE_LIMIT_LOGIN_WINDOW_SEC:60}
       max-register-attempts: ${RATE_LIMIT_REGISTER_MAX:5}
       register-window-seconds: ${RATE_LIMIT_REGISTER_WINDOW_SEC:60}
+      max-password-reset-attempts: ${RATE_LIMIT_PASSWORD_RESET_MAX:30}
+      password-reset-window-seconds: ${RATE_LIMIT_PASSWORD_RESET_WINDOW_SEC:600}
     trusted-proxy-enabled: ${TRUSTED_PROXY_ENABLED:false}
+
+# ─────────────────────────────────────────
+# FRAUD ML INFERENCE SERVICE (ISOLATED / DISABLED BY DEFAULT)
+# ─────────────────────────────────────────
+fraud:
+  ml:
+    inference:
+      enabled: ${FRAUD_ML_INFERENCE_ENABLED:false}
+      shadow-enabled: ${FRAUD_ML_SHADOW_ENABLED:false}
+      base-url: ${FRAUD_ML_INFERENCE_URL:http://localhost:8090}
+      api-token: ${FRAUD_INFERENCE_API_TOKEN:}
+      connect-timeout-ms: ${FRAUD_ML_INFERENCE_CONNECT_TIMEOUT_MS:1000}
+      read-timeout-ms: ${FRAUD_ML_INFERENCE_READ_TIMEOUT_MS:2000}
+      expected-feature-schema-version: 1.0.0
+      failure-threshold: 5
+      cooldown-seconds: 60

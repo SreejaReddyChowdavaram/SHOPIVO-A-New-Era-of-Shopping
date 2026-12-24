@@ -225,7 +225,7 @@ const SellerProfile = () => {
               width: '60px',
               height: '60px',
               borderRadius: '50%',
-              background: 'linear-gradient(135deg, #8b5cf6, var(--color-primary))',
+              background: 'linear-gradient(135deg, var(--color-primary-dark, #008F5B), var(--color-primary))',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -256,8 +256,8 @@ const SellerProfile = () => {
                   fontWeight: '800',
                   padding: '0.2rem 0.6rem',
                   borderRadius: '999px',
-                  backgroundColor: 'rgba(139, 92, 246, 0.15)',
-                  color: '#8b5cf6',
+                  backgroundColor: 'var(--color-primary-subtle)',
+                  color: 'var(--color-primary)',
                   textTransform: 'uppercase',
                   letterSpacing: '0.05em',
                   display: 'inline-flex',
@@ -600,8 +600,8 @@ const SellerProfile = () => {
                     gap: '4px',
                     fontSize: '0.75rem',
                     fontWeight: '700',
-                    color: '#8b5cf6',
-                    backgroundColor: 'rgba(139, 92, 246, 0.1)',
+                    color: 'var(--color-primary)',
+                    backgroundColor: 'var(--color-primary-subtle)',
                     padding: '2px 8px',
                     borderRadius: '4px',
                   }}
@@ -653,7 +653,7 @@ const SellerProfile = () => {
               gap: '0.5rem',
             }}
           >
-            <Building size={18} style={{ color: '#8b5cf6' }} />
+            <Building size={18} style={{ color: 'var(--color-primary)' }} />
             Storefront Identity
           </h2>
 

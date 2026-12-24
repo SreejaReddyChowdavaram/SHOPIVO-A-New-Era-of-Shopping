@@ -70,7 +70,8 @@ const BrandLogo = ({
           <span
             className="shopivo-brand-wordmark"
             style={{
-              fontWeight: '800',
+              fontFamily: 'var(--font-heading)',
+              fontWeight: '700',
               fontSize: config.font,
               color: 'var(--color-text-primary)',
               letterSpacing: '-0.025em',

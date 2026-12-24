@@ -50,6 +50,7 @@ public class ReturnServiceImpl implements ReturnService {
     private final NotificationService notificationService;
     private final com.securecommerce.platform.payment.gateway.PaymentGatewayService paymentGatewayService;
     private final EventLoggingService eventLoggingService;
+    private final com.securecommerce.platform.inventory.service.InventoryService inventoryService;
 
     private static final List<ReturnStatus> ACTIVE_RETURN_STATUSES = List.of(
             ReturnStatus.REQUESTED,
@@ -293,6 +294,14 @@ public class ReturnServiceImpl implements ReturnService {
         returnRequest.setStatus(ReturnStatus.APPROVED);
         returnRequest.setApprovedAt(now);
 
+        // If this refund request originated from an order cancellation, finalize order status to CANCELLED
+        Order order = returnRequest.getOrder();
+        if (order != null && (order.getStatus() == OrderStatus.CANCELLATION_REQUESTED || order.getStatus() == OrderStatus.CONFIRMED)) {
+            order.setStatus(OrderStatus.CANCELLED);
+            order.setCancelledAt(now);
+            orderRepository.save(order);
+        }
+
         // 5. Authoritative platform-level refund processing
         return executePlatformRefund(returnRequest, existingRefund.orElse(null), now);
     }
@@ -335,6 +344,23 @@ public class ReturnServiceImpl implements ReturnService {
         returnRequest.setRejectedAt(now);
 
         ReturnRequest saved = returnRequestRepository.save(returnRequest);
+
+        // If this return request was from an order cancellation, revert order and payment status
+        Order order = returnRequest.getOrder();
+        if (order != null && order.getStatus() == OrderStatus.CANCELLATION_REQUESTED) {
+            order.setStatus(OrderStatus.CONFIRMED);
+            order.setCancellationReason("Cancellation rejected by seller: " + request.reason().trim());
+            orderRepository.save(order);
+
+            Optional<Payment> pOpt = paymentRepository.findByOrderId(order.getId());
+            if (pOpt.isPresent()) {
+                Payment p = pOpt.get();
+                if (p.getPaymentStatus() == PaymentStatus.REFUND_REQUESTED) {
+                    p.setPaymentStatus(PaymentStatus.SUCCESS);
+                    paymentRepository.save(p);
+                }
+            }
+        }
 
         // Notify customer
         try {
@@ -505,21 +531,11 @@ public class ReturnServiceImpl implements ReturnService {
     }
 
     private void restoreInventoryForReturn(ReturnRequest returnRequest) {
-        if (returnRequest.getOrderItem() != null && returnRequest.getOrderItem().getProduct() != null) {
-            Product product = returnRequest.getOrderItem().getProduct();
-            product.setStockQuantity(product.getStockQuantity() + returnRequest.getOrderItem().getQuantity());
-            productRepository.save(product);
-            log.info("Restored inventory for product #{} (quantity: +{})", product.getId(), returnRequest.getOrderItem().getQuantity());
-        } else if (returnRequest.getOrder() != null && returnRequest.getOrder().getItems() != null) {
-            for (OrderItem item : returnRequest.getOrder().getItems()) {
-                if (item.getProduct() != null) {
-                    Product p = item.getProduct();
-                    p.setStockQuantity(p.getStockQuantity() + item.getQuantity());
-                    productRepository.save(p);
-                    log.info("Restored inventory for order item product #{} (quantity: +{})", p.getId(), item.getQuantity());
-                }
-            }
-        }
+        inventoryService.restoreStockForReturn(
+                returnRequest,
+                null,
+                "Approved return restock for return #" + returnRequest.getId()
+        );
     }
 
     @Override
@@ -554,13 +570,13 @@ public class ReturnServiceImpl implements ReturnService {
                 String reqStatus = r.getStatus().name();
                 String appStatus = r.getSellerApprovalStatus() != null ? r.getSellerApprovalStatus().toUpperCase() : "";
                 if ("PENDING".equals(sFilter) || "PENDING_SELLER_APPROVAL".equals(sFilter)) {
-                    return "PENDING_SELLER_APPROVAL".equals(appStatus) || "REQUESTED".equals(reqStatus);
+                    return "PENDING_SELLER_APPROVAL".equals(appStatus) || "REQUESTED".equals(reqStatus) || "PENDING_SELLER_APPROVAL".equals(reqStatus);
                 }
                 if ("APPROVED".equals(sFilter) || "SELLER_APPROVED".equals(sFilter)) {
-                    return "SELLER_APPROVED".equals(appStatus) || "APPROVED".equals(reqStatus) || "COMPLETED".equals(reqStatus);
+                    return "SELLER_APPROVED".equals(appStatus) || "APPROVED".equals(reqStatus) || "SELLER_APPROVED".equals(reqStatus);
                 }
                 if ("REJECTED".equals(sFilter) || "SELLER_REJECTED".equals(sFilter)) {
-                    return "SELLER_REJECTED".equals(appStatus) || "REJECTED".equals(reqStatus);
+                    return "SELLER_REJECTED".equals(appStatus) || "REJECTED".equals(reqStatus) || "SELLER_REJECTED".equals(reqStatus);
                 }
                 if ("COMPLETED".equals(sFilter) || "REFUNDED".equals(sFilter)) {
                     return "COMPLETED".equals(reqStatus);
@@ -619,13 +635,13 @@ public class ReturnServiceImpl implements ReturnService {
                 String reqStatus = r.getStatus().name();
                 String appStatus = r.getSellerApprovalStatus() != null ? r.getSellerApprovalStatus().toUpperCase() : "";
                 if ("PENDING".equals(sFilter) || "PENDING_SELLER_APPROVAL".equals(sFilter)) {
-                    return "PENDING_SELLER_APPROVAL".equals(appStatus) || "REQUESTED".equals(reqStatus);
+                    return "PENDING_SELLER_APPROVAL".equals(appStatus) || "REQUESTED".equals(reqStatus) || "PENDING_SELLER_APPROVAL".equals(reqStatus);
                 }
                 if ("APPROVED".equals(sFilter) || "SELLER_APPROVED".equals(sFilter)) {
-                    return "SELLER_APPROVED".equals(appStatus) || "APPROVED".equals(reqStatus) || "COMPLETED".equals(reqStatus);
+                    return "SELLER_APPROVED".equals(appStatus) || "APPROVED".equals(reqStatus) || "SELLER_APPROVED".equals(reqStatus);
                 }
                 if ("REJECTED".equals(sFilter) || "SELLER_REJECTED".equals(sFilter)) {
-                    return "SELLER_REJECTED".equals(appStatus) || "REJECTED".equals(reqStatus);
+                    return "SELLER_REJECTED".equals(appStatus) || "REJECTED".equals(reqStatus) || "SELLER_REJECTED".equals(reqStatus);
                 }
                 if ("COMPLETED".equals(sFilter) || "REFUNDED".equals(sFilter)) {
                     return "COMPLETED".equals(reqStatus);

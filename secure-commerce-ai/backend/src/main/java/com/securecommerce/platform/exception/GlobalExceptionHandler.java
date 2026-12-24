@@ -243,6 +243,90 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Handles optimistic locking (@Version) conflicts on concurrent updates.
+     * Returns HTTP 409 Conflict without exposing internal entity details.
+     */
+    @ExceptionHandler(org.springframework.dao.OptimisticLockingFailureException.class)
+    public ResponseEntity<ApiError> handleOptimisticLockingFailure(
+            org.springframework.dao.OptimisticLockingFailureException ex,
+            HttpServletRequest request) {
+
+        log.warn("Optimistic locking conflict at {}", request.getRequestURI());
+
+        ApiError error = ApiError.builder()
+                .status(HttpStatus.CONFLICT.value())
+                .error("Conflict")
+                .message("Concurrent modification conflict detected. Please refresh and retry.")
+                .path(request.getRequestURI())
+                .build();
+
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(error);
+    }
+
+    /**
+     * Handles database uniqueness or integrity constraint violations.
+     * Returns HTTP 409 Conflict without exposing SQL details.
+     */
+    @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+    public ResponseEntity<ApiError> handleDataIntegrityViolation(
+            org.springframework.dao.DataIntegrityViolationException ex,
+            HttpServletRequest request) {
+
+        log.warn("Data integrity violation at {}", request.getRequestURI());
+
+        ApiError error = ApiError.builder()
+                .status(HttpStatus.CONFLICT.value())
+                .error("Conflict")
+                .message("Data integrity or uniqueness constraint conflict.")
+                .path(request.getRequestURI())
+                .build();
+
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(error);
+    }
+
+    /**
+     * Handles malformed JSON or unreadable request bodies.
+     * Returns HTTP 400 Bad Request.
+     */
+    @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiError> handleUnreadableMessage(
+            org.springframework.http.converter.HttpMessageNotReadableException ex,
+            HttpServletRequest request) {
+
+        log.warn("Malformed request payload at {}", request.getRequestURI());
+
+        ApiError error = ApiError.builder()
+                .status(HttpStatus.BAD_REQUEST.value())
+                .error("Bad Request")
+                .message("Malformed or unreadable request payload.")
+                .path(request.getRequestURI())
+                .build();
+
+        return ResponseEntity.badRequest().body(error);
+    }
+
+    /**
+     * Handles illegal arguments (e.g., invalid enum or identifier format).
+     * Returns HTTP 400 Bad Request.
+     */
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ApiError> handleIllegalArgument(
+            IllegalArgumentException ex,
+            HttpServletRequest request) {
+
+        log.warn("Invalid argument at {}: {}", request.getRequestURI(), ex.getMessage());
+
+        ApiError error = ApiError.builder()
+                .status(HttpStatus.BAD_REQUEST.value())
+                .error("Bad Request")
+                .message(ex.getMessage() != null ? ex.getMessage() : "Invalid request argument.")
+                .path(request.getRequestURI())
+                .build();
+
+        return ResponseEntity.badRequest().body(error);
+    }
+
+    /**
      * Catch-all handler for unexpected exceptions.
      *
      * IMPORTANT: This logs the full stack trace server-side (for debugging),

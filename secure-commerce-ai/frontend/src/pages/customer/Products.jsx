@@ -133,16 +133,22 @@ const Products = () => {
       .catch(() => {})
   }, [currentUser])
 
-  // Fetch Products from Backend API
+  // Fetch Products from Backend API with Advanced Server-Side Filters
   const fetchProducts = useCallback(async () => {
     setLoading(true)
     setError(null)
+    const selectedPriceRange = PRICE_RANGES[priceRangeIndex] || PRICE_RANGES[0]
     try {
       const data = await getProducts({
         page,
         size: PAGE_SIZE,
         categoryId: selectedCategory || undefined,
         search: searchParam || undefined,
+        minPrice: selectedPriceRange.min > 0 ? selectedPriceRange.min : undefined,
+        maxPrice: selectedPriceRange.max < Infinity ? selectedPriceRange.max : undefined,
+        minRating: minRating > 0 ? minRating : undefined,
+        inStock: inStockOnly || undefined,
+        sortBy: sortBy || 'relevance',
       })
       setProducts(data.content || [])
       setTotalPages(data.page?.totalPages ?? data.totalPages ?? 1)
@@ -152,42 +158,14 @@ const Products = () => {
     } finally {
       setLoading(false)
     }
-  }, [page, selectedCategory, searchParam])
+  }, [page, selectedCategory, searchParam, priceRangeIndex, minRating, inStockOnly, sortBy])
 
   useEffect(() => {
     fetchProducts()
   }, [fetchProducts])
 
-  // Client-side filtering & sorting for instant responsiveness
-  const filteredProducts = useMemo(() => {
-    const selectedPriceRange = PRICE_RANGES[priceRangeIndex] || PRICE_RANGES[0]
-
-    let list = products.filter((p) => {
-      // Price range
-      if (p.price < selectedPriceRange.min || p.price > selectedPriceRange.max) return false
-      // In stock
-      if (inStockOnly && p.stockQuantity <= 0) return false
-      // Rating
-      if (minRating > 0) {
-        const rating = p.rating || (4.0 + (p.id % 10) * 0.1)
-        if (rating < minRating) return false
-      }
-      return true
-    })
-
-    // Sorting
-    if (sortBy === 'price_asc') {
-      list = [...list].sort((a, b) => Number(a.price) - Number(b.price))
-    } else if (sortBy === 'price_desc') {
-      list = [...list].sort((a, b) => Number(b.price) - Number(a.price))
-    } else if (sortBy === 'rating') {
-      list = [...list].sort((a, b) => (Number(b.rating) || 4.0) - (Number(a.rating) || 4.0))
-    } else if (sortBy === 'newest') {
-      list = [...list].sort((a, b) => (new Date(b.createdAt || 0)) - (new Date(a.createdAt || 0)) || b.id - a.id)
-    }
-
-    return list
-  }, [products, priceRangeIndex, inStockOnly, minRating, sortBy])
+  // Products are server-sorted and filtered
+  const filteredProducts = products
 
   const activeCategoryObj = categories.find((c) => String(c.id) === String(selectedCategory))
 

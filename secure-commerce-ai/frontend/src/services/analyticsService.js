@@ -113,6 +113,14 @@ export const getAdminRecentActivity = async () => {
   return response.data?.data
 }
 
+/**
+ * Fetch admin search and recommendation insights.
+ */
+export const getSearchRecommendationAnalytics = async () => {
+  const response = await api.get('/admin/analytics/search-recommendations')
+  return response.data?.data
+}
+
 export default {
   // Customer
   getCustomerOverview,
@@ -131,4 +139,5 @@ export default {
   getAdminOverview,
   getAdminCharts,
   getAdminRecentActivity,
+  getSearchRecommendationAnalytics,
 }

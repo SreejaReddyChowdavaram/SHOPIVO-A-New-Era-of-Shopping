@@ -55,71 +55,71 @@ const getNotificationMeta = (type) => {
     case 'ORDER_DELIVERED':
       return {
         icon: PackageCheck,
-        color: '#16a34a',
-        bg: '#f0fdf4',
+        color: 'var(--color-success)',
+        bg: 'var(--color-success-subtle)',
         label: 'Delivered',
       }
     case 'ORDER_CANCELLED':
       return {
         icon: XCircle,
-        color: '#dc2626',
-        bg: '#fef2f2',
+        color: 'var(--color-danger)',
+        bg: 'var(--color-danger-subtle)',
         label: 'Cancelled',
       }
     case 'PAYMENT_SUCCESS':
       return {
         icon: CreditCard,
-        color: '#059669',
-        bg: '#ecfdf5',
+        color: 'var(--color-success)',
+        bg: 'var(--color-success-subtle)',
         label: 'Payment Success',
       }
     case 'PAYMENT_FAILED':
       return {
         icon: AlertCircle,
-        color: '#dc2626',
-        bg: '#fef2f2',
+        color: 'var(--color-danger)',
+        bg: 'var(--color-danger-subtle)',
         label: 'Payment Failed',
       }
     case 'RETURN_REQUESTED':
       return {
         icon: RotateCcw,
-        color: '#d97706',
-        bg: '#fffbeb',
+        color: 'var(--color-warning)',
+        bg: 'var(--color-warning-subtle)',
         label: 'Return Requested',
       }
     case 'RETURN_APPROVED':
       return {
         icon: CheckCircle2,
-        color: '#059669',
-        bg: '#ecfdf5',
+        color: 'var(--color-success)',
+        bg: 'var(--color-success-subtle)',
         label: 'Return Approved',
       }
     case 'RETURN_REJECTED':
       return {
         icon: XCircle,
-        color: '#dc2626',
-        bg: '#fef2f2',
+        color: 'var(--color-danger)',
+        bg: 'var(--color-danger-subtle)',
         label: 'Return Rejected',
       }
     case 'RETURN_COMPLETED':
       return {
         icon: CheckCheck,
-        color: '#059669',
-        bg: '#ecfdf5',
+        color: 'var(--color-success)',
+        bg: 'var(--color-success-subtle)',
         label: 'Return Completed',
       }
     case 'REFUND_SUCCESS':
       return {
         icon: RefreshCw,
-        color: '#7c3aed',
-        bg: '#f5f3ff',
+        color: 'var(--color-primary-emerald, var(--color-primary))',
+        bg: 'var(--color-primary-subtle)',
         label: 'Refund Processed',
       }
     default:
       return {
         icon: Bell,
-        color: '#4b5563',
-        bg: '#f3f4f6',
+        color: 'var(--color-text-secondary)',
+        bg: 'var(--color-surface-raised)',
         label: 'Notification',
       }
   }
@@ -173,6 +173,7 @@ const CustomerNotifications = () => {
         setNotifications((prev) =>
           prev.map((n) => (n.id === item.id ? { ...n, read: true, readAt: new Date().toISOString() } : n))
         )
+        window.dispatchEvent(new CustomEvent('shopivo:notifications-updated'))
       } catch (err) {
         console.error('Failed to mark read', err)
       }
@@ -197,6 +198,7 @@ const CustomerNotifications = () => {
       setNotifications((prev) =>
         prev.map((n) => ({ ...n, read: true, readAt: new Date().toISOString() }))
       )
+      window.dispatchEvent(new CustomEvent('shopivo:notifications-updated'))
     } catch (err) {
       console.error('Failed to mark all read', err)
     } finally {

@@ -37,11 +37,17 @@ public class RegisterRequest {
     @Size(max = 255, message = "Email must be 255 characters or less")
     private String email;
 
+    @Pattern(
+        regexp = "^$|^[0-9]{10}$",
+        message = "Phone number must be exactly 10 digits"
+    )
+    private String phoneNumber;
+
     @NotBlank(message = "Password is required")
     @Size(min = 8, max = 100, message = "Password must be between 8 and 100 characters")
     @Pattern(
-        regexp = ".*[0-9!@#$%^&*].*",
-        message = "Password must contain at least one number or special character"
+        regexp = "^(?=.*[A-Z])(?=.*[0-9])(?=.*[!@#$%^&*()_+\\-=\\[\\]{};':\"\\\\|,.<>/?`~]).{8,100}$",
+        message = "Password must be at least 8 characters long and contain at least one uppercase letter, one number, and one special character (e.g. @)"
     )
     private String password;
 

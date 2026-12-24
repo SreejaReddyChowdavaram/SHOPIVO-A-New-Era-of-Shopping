@@ -1,0 +1,213 @@
+name: SHOPIVO Isolated CI Verification
+
+on:
+  pull_request:
+    branches: [ main, master ]
+  push:
+    branches: [ main, master ]
+
+# Least-privilege token permissions — read-only, no deployment or publishing
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-regression:
+    name: Backend Maven Regression (H2 Isolated)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Run full backend test suite
+        working-directory: backend
+        run: ./mvnw -B test
+
+  frontend-layer-a:
+    name: Frontend Build, Audit & Layer A Playwright
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies cleanly
+        working-directory: frontend
+        run: npm ci
+
+      - name: Audit production dependencies
+        working-directory: frontend
+        run: npm audit --omit=dev
+
+      - name: Build production bundle
+        working-directory: frontend
+        run: npm run build
+
+      - name: Install Playwright Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Layer A mocked Playwright E2E
+        working-directory: frontend
+        run: npm run test:e2e
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-layer-a
+          path: frontend/playwright-report/
+          retention-days: 7
+
+  python-ml-and-inference:
+    name: Python ML Research & Inference Suites
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r ml/requirements.txt -r ml/inference/requirements-inference.txt
+
+      - name: Run ML research and inference tests
+        run: |
+          python -m pytest ml/tests -q
+          python -m pytest ml/inference/tests -q
+
+  security-scans:
+    name: Dependency & Secret Security Scans
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository (full history for secret scan)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run Git-history & working-tree secret scan
+        run: python scripts/scan-git-secrets.py
+
+      - name: Run Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve Maven dependencies & scan via OSV.dev
+        run: |
+          cd backend
+          ./mvnw -B -q dependency:list -DoutputFile=target/deps.txt -DappendOutput=false
+          cd ..
+          python scripts/scan-backend-deps.py backend/target/deps.txt
+
+      - name: Run Trivy filesystem vulnerability scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          exit-code: '1'
+
+  fullstack-layer-c-postgres:
+    name: Layer C Full-Stack E2E (Disposable PostgreSQL 16)
+    runs-on: ubuntu-latest
+    needs: [backend-regression, frontend-layer-a]
+    services:
+      postgres-e2e:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: shopivo_e2e_test
+          POSTGRES_USER: shopivo_e2e
+          POSTGRES_PASSWORD: shopivo_e2e_ci_pass
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U shopivo_e2e -d shopivo_e2e_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Package backend & start E2E profile
+        working-directory: backend
+        env:
+          SPRING_PROFILES_ACTIVE: e2e
+          E2E_DB_URL: jdbc:postgresql://127.0.0.1:55432/shopivo_e2e_test
+          E2E_DB_USERNAME: shopivo_e2e
+          E2E_DB_PASSWORD: shopivo_e2e_ci_pass
+          E2E_BACKEND_PORT: '8085'
+        run: |
+          ./mvnw -B -q -DskipTests package
+          nohup java -jar target/*.jar > /tmp/shopivo-e2e.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8085/api/actuator/health | grep -q '"UP"'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/shopivo-e2e.log
+          exit 1
+
+      - name: Install frontend, build for :8085, and run Layer C Playwright
+        working-directory: frontend
+        env:
+          VITE_API_URL: http://127.0.0.1:8085/api
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:5173
+        run: |
+          npm ci
+          npm run build
+          npx playwright install --with-deps chromium
+          npm run test:e2e:fullstack

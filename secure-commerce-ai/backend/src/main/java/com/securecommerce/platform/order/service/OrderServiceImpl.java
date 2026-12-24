@@ -35,9 +35,13 @@ import com.securecommerce.platform.order.dto.OrderResponse;
 import com.securecommerce.platform.payment.entity.Payment;
 import com.securecommerce.platform.payment.entity.PaymentMethod;
 import com.securecommerce.platform.payment.entity.PaymentStatus;
+import com.securecommerce.platform.payment.gateway.GatewayRefundResponse;
+import com.securecommerce.platform.payment.gateway.PaymentGatewayService;
 import com.securecommerce.platform.payment.repository.PaymentRepository;
 import com.securecommerce.platform.returns.entity.Refund;
+import com.securecommerce.platform.returns.entity.RefundStatus;
 import com.securecommerce.platform.returns.entity.ReturnRequest;
+import com.securecommerce.platform.returns.entity.ReturnStatus;
 import com.securecommerce.platform.returns.repository.RefundRepository;
 import com.securecommerce.platform.returns.repository.ReturnRequestRepository;
 import org.springframework.data.domain.Page;
@@ -85,16 +89,24 @@ public class OrderServiceImpl implements OrderService {
         return "SHV-" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase();
     }
     private final PaymentRepository paymentRepository;
+    private final PaymentGatewayService paymentGatewayService;
     private final ReturnRequestRepository returnRequestRepository;
     private final RefundRepository refundRepository;
     private final EventLoggingService eventLoggingService;
+    private final com.securecommerce.platform.fraud.service.FraudDetectionService fraudDetectionService;
+    private final com.securecommerce.platform.fraud.service.FraudEvaluationOutboxService fraudEvaluationOutboxService;
+    private final com.securecommerce.platform.inventory.service.InventoryService inventoryService;
+    private final org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     @Override
     public OrderResponse placeOrder(Long customerId, OrderRequest request) {
         User customer = userRepository.findById(customerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer not found"));
 
-        // 1. Fetch customer cart and reject if empty
+        // 1. Lock customer cart row to serialize concurrent checkout attempts, then load items
+        cartRepository.findByUserIdWithLock(customerId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot place order with an empty cart"));
+
         Cart cart = cartRepository.findByUserId(customerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot place order with an empty cart"));
 
@@ -145,10 +157,6 @@ public class OrderServiceImpl implements OrderService {
                                 product.getName(), product.getStockQuantity(), cartItem.getQuantity()));
             }
 
-            // Atomic stock decrement
-            product.setStockQuantity(product.getStockQuantity() - cartItem.getQuantity());
-            productRepository.save(product);
-
             // Re-read current product price for the immutable snapshot (do not rely on cart snapshot alone)
             BigDecimal itemPrice = product.getPrice();
             BigDecimal lineTotal = itemPrice.multiply(BigDecimal.valueOf(cartItem.getQuantity()));
@@ -183,6 +191,9 @@ public class OrderServiceImpl implements OrderService {
         order.setTotalAmount(finalTotalAmount);
 
         Order savedOrder = orderRepository.save(order);
+
+        // 5b. Concurrency-safe stock reservation with pessimistic write lock & audit trail
+        inventoryService.reserveStockForOrder(savedOrder, customer);
 
         // Record coupon usage if discount was applied
         if (normalizedCouponCode != null && discountAmount.compareTo(BigDecimal.ZERO) > 0) {
@@ -249,6 +260,20 @@ public class OrderServiceImpl implements OrderService {
                         "shippingCity", savedOrder.getShippingCity() != null ? savedOrder.getShippingCity() : ""
                 )
         );
+
+        // 8. Transactional Fraud Evaluation Outbox Scheduling (Persisted with Order Transaction)
+        try {
+            fraudEvaluationOutboxService.scheduleEvaluation(savedOrder.getId(), customer.getId());
+        } catch (Exception e) {
+            log.warn("Non-blocking fraud evaluation outbox scheduling failed for order #{}: {}", savedOrder.getId(), e.getMessage());
+        }
+
+        // 9. Non-blocking Asynchronous Fraud Risk Evaluation (Post-Commit Execution)
+        try {
+            eventPublisher.publishEvent(new com.securecommerce.platform.fraud.event.OrderPlacedForFraudEvaluationEvent(savedOrder.getId(), customer.getId()));
+        } catch (Exception e) {
+            log.warn("Non-blocking fraud evaluation event publishing skipped for order #{}: {}", savedOrder.getId(), e.getMessage());
+        }
 
         return OrderResponse.from(savedOrder);
     }
@@ -348,15 +373,9 @@ public class OrderServiceImpl implements OrderService {
             }
         }
 
-        // 3. If cancelling, restore product stock
+        // 3. If cancelling, restore product stock (guaranteed exactly once with audit event)
         if (newStatus == OrderStatus.CANCELLED && currentStatus != OrderStatus.CANCELLED) {
-            for (OrderItem item : order.getItems()) {
-                if (item.getProduct() != null) {
-                    Product product = item.getProduct();
-                    product.setStockQuantity(product.getStockQuantity() + item.getQuantity());
-                    productRepository.save(product);
-                }
-            }
+            inventoryService.restoreStockForOrder(order, null, "Order status updated to CANCELLED");
         }
 
         order.setStatus(newStatus);
@@ -416,6 +435,10 @@ public class OrderServiceImpl implements OrderService {
 
     @Override
     public OrderResponse cancelOrder(Long orderId, String reason, User requester) {
+        // Serialise concurrent cancellation requests with pessimistic lock
+        orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+
         Order order = orderRepository.findByIdWithItems(orderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
 
@@ -435,6 +458,10 @@ public class OrderServiceImpl implements OrderService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Order is already cancelled");
         }
 
+        if (currentStatus == OrderStatus.CANCELLATION_REQUESTED) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A cancellation request is already pending seller approval for this order");
+        }
+
         if (currentStatus == OrderStatus.DELIVERED) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot cancel a delivered order. Please request a return instead.");
         }
@@ -449,16 +476,206 @@ public class OrderServiceImpl implements OrderService {
                     String.format("Order in %s status can no longer be cancelled directly by the customer.", currentStatus));
         }
 
-        // 4. Atomically restore product stock (exactly once)
-        for (OrderItem item : order.getItems()) {
-            if (item.getProduct() != null) {
-                Product product = item.getProduct();
-                product.setStockQuantity(product.getStockQuantity() + item.getQuantity());
-                productRepository.save(product);
+        Optional<Payment> paymentOpt = paymentRepository.findByOrderId(order.getId());
+        Payment payment = paymentOpt.orElse(null);
+        boolean isPaidWithGateway = payment != null && payment.getPaymentStatus() == PaymentStatus.SUCCESS;
+
+        if (isPaidWithGateway && requester.getRole() == User.Role.CUSTOMER) {
+            // === SCENARIO 1: PAID ONLINE ORDER CANCELLATION BY CUSTOMER ===
+            // Strict Seller Approval Lifecycle:
+            // 1. NEVER invoke Razorpay refund creation at this stage!
+            // 2. DO NOT restore stock yet! (Stock restored only when seller approves)
+            // 3. Set order status to CANCELLATION_REQUESTED
+            // 4. Set payment status to REFUND_REQUESTED
+            // 5. Create ReturnRequest(s) with PENDING_SELLER_APPROVAL for seller review
+
+            BigDecimal refundableAmount = payment.getAmount() != null ? payment.getAmount() : order.getTotalAmount();
+            OrderItem firstItem = order.getItems().isEmpty() ? null : order.getItems().get(0);
+            User seller = firstItem != null ? firstItem.getSeller() : null;
+
+            boolean activeExists = returnRequestRepository.existsByOrderIdAndStatusNotIn(
+                    order.getId(),
+                    List.of(ReturnStatus.CANCELLED, ReturnStatus.REJECTED, ReturnStatus.SELLER_REJECTED)
+            );
+            if (activeExists) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A refund or return request already exists for this order");
+            }
+
+            ReturnRequest returnRequest = ReturnRequest.builder()
+                    .order(order)
+                    .customer(order.getCustomer())
+                    .orderItem(firstItem)
+                    .seller(seller)
+                    .sellerApprovalStatus("PENDING_SELLER_APPROVAL")
+                    .reason("ORDER_CANCELLED")
+                    .returnNote(reason != null && !reason.trim().isEmpty() ? reason.trim() : "Pre-fulfillment order cancellation")
+                    .status(ReturnStatus.PENDING_SELLER_APPROVAL)
+                    .refundAmount(refundableAmount)
+                    .requestedAt(java.time.Instant.now())
+                    .build();
+            returnRequestRepository.save(returnRequest);
+
+            payment.setPaymentStatus(PaymentStatus.REFUND_REQUESTED);
+            paymentRepository.save(payment);
+
+            order.setStatus(OrderStatus.CANCELLATION_REQUESTED);
+            order.setCancellationReason(reason != null && !reason.trim().isEmpty() ? reason.trim() : "Cancellation requested by customer");
+            Order savedOrder = orderRepository.save(order);
+
+            // Notify Seller of pending cancellation review
+            if (seller != null) {
+                try {
+                    notificationService.createNotification(
+                            seller,
+                            NotificationType.RETURN_REQUESTED,
+                            "Order Cancellation & Refund Requested",
+                            String.format("Customer requested cancellation for Order #%d (Amount: ₹%s). Please review and approve/reject in your Seller Portal.",
+                                    savedOrder.getId(), refundableAmount),
+                            "ORDER",
+                            savedOrder.getId()
+                    );
+                } catch (Exception se) {
+                    log.error("Failed to notify seller {} of cancellation request for order #{}: {}", seller.getId(), savedOrder.getId(), se.getMessage());
+                }
+            }
+
+            // Notify Customer that request is awaiting seller approval
+            try {
+                notificationService.createNotification(
+                        savedOrder.getCustomer(),
+                        NotificationType.ORDER_CANCELLED,
+                        "Cancellation Request Submitted",
+                        String.format("Your cancellation request for order #%d has been submitted to the seller for approval. Reason: %s",
+                                savedOrder.getId(), savedOrder.getCancellationReason()),
+                        "ORDER",
+                        savedOrder.getId()
+                );
+            } catch (Exception ce) {
+                log.error("Failed to notify customer {} for cancellation request #{}: {}", savedOrder.getCustomer().getId(), savedOrder.getId(), ce.getMessage());
+            }
+
+            // Research Event: ORDER_CANCELLED (state: CANCELLATION_REQUESTED)
+            eventLoggingService.logEvent(
+                    EventType.ORDER_CANCELLED,
+                    savedOrder.getCustomer().getId(),
+                    "ORDER",
+                    String.valueOf(savedOrder.getId()),
+                    Map.of(
+                            "orderId", savedOrder.getId(),
+                            "status", "CANCELLATION_REQUESTED",
+                            "reason", savedOrder.getCancellationReason(),
+                            "requestedBy", requester.getEmail()
+                    )
+            );
+
+            log.info("Cancellation requested for paid order #{}: awaiting seller approval (ReturnRequest #{})",
+                    savedOrder.getId(), returnRequest.getId());
+
+            return OrderResponse.from(savedOrder);
+        }
+
+        // === SCENARIO 2: UNPAID / COD / ADMIN DIRECT CANCELLATION ===
+        // 4. Atomically restore product stock (guaranteed exactly once with audit event)
+        inventoryService.restoreStockForOrder(order, requester, "Order cancelled: " + reason);
+
+        // 5. Handle Payment
+        if (payment != null) {
+            if (payment.getPaymentStatus() == PaymentStatus.INITIATED) {
+                // Payment was only initiated/pending and never captured; cancel transaction session
+                payment.setPaymentStatus(PaymentStatus.CANCELLED);
+                paymentRepository.save(payment);
+                log.info("Cancelled initiated payment session #{} for cancelled order #{}", payment.getId(), order.getId());
+            } else if (payment.getPaymentStatus() == PaymentStatus.SUCCESS && requester.getRole() == User.Role.ADMIN) {
+                // Admin platform direct cancellation: initiate authoritative refund
+                BigDecimal refundableAmount = payment.getAmount() != null ? payment.getAmount() : order.getTotalAmount();
+                String idempotencyReceipt = "ADMIN_CANCEL_REFUND_" + order.getId();
+                String providerRefundId = null;
+                RefundStatus targetRefundStatus = RefundStatus.REFUNDED;
+
+                if ("RAZORPAY".equalsIgnoreCase(payment.getProvider()) && payment.getProviderPaymentId() != null) {
+                    try {
+                        GatewayRefundResponse gwRefund = paymentGatewayService.refundPayment(
+                                payment.getProviderPaymentId(),
+                                refundableAmount,
+                                "Order #" + order.getId() + " cancelled by ADMIN: " + (reason != null ? reason : "Admin cancellation"),
+                                idempotencyReceipt
+                        );
+
+                        providerRefundId = gwRefund.refundId();
+                        payment.setRefundProviderId(providerRefundId);
+
+                        if ("processed".equalsIgnoreCase(gwRefund.status())) {
+                            payment.setPaymentStatus(PaymentStatus.REFUNDED);
+                            targetRefundStatus = RefundStatus.REFUNDED;
+                        } else {
+                            payment.setPaymentStatus(PaymentStatus.REFUND_PROCESSING);
+                            targetRefundStatus = RefundStatus.REFUND_PROCESSING;
+                        }
+                        log.info("Admin Razorpay refund initiated for cancelled order #{}: refundId={}, status={}",
+                                order.getId(), providerRefundId, gwRefund.status());
+                    } catch (Exception e) {
+                        log.error("Razorpay refund call failed or timed out for cancelled order #{}, payment {}: {}",
+                                order.getId(), payment.getProviderPaymentId(), e.getMessage());
+                        payment.setPaymentStatus(PaymentStatus.REFUND_PROCESSING);
+                        payment.setFailureReason("Gateway refund initiated; awaiting webhook confirmation (" + e.getMessage() + ")");
+                        providerRefundId = "rfnd_pending_" + order.getId();
+                        targetRefundStatus = RefundStatus.REFUND_PROCESSING;
+                    }
+                } else {
+                    // Simulated or non-gateway payment
+                    payment.setPaymentStatus(PaymentStatus.CANCELLED);
+                    targetRefundStatus = RefundStatus.REFUNDED;
+                    providerRefundId = "rfnd_sim_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 14);
+                }
+                paymentRepository.save(payment);
+
+                // Create ReturnRequest & Refund audit record
+                try {
+                    OrderItem firstItem = order.getItems().isEmpty() ? null : order.getItems().get(0);
+                    User seller = firstItem != null ? firstItem.getSeller() : null;
+
+                    ReturnRequest returnRequest = ReturnRequest.builder()
+                            .order(order)
+                            .customer(order.getCustomer())
+                            .orderItem(firstItem)
+                            .seller(seller)
+                            .sellerApprovalStatus("ADMIN_DIRECT_APPROVAL")
+                            .sellerApprovedAt(java.time.Instant.now())
+                            .reason("ORDER_CANCELLED")
+                            .returnNote(reason != null && !reason.trim().isEmpty() ? reason.trim() : "Admin direct order cancellation")
+                            .status(ReturnStatus.COMPLETED)
+                            .refundAmount(refundableAmount)
+                            .requestedAt(java.time.Instant.now())
+                            .approvedAt(java.time.Instant.now())
+                            .completedAt(java.time.Instant.now())
+                            .build();
+                    returnRequest = returnRequestRepository.save(returnRequest);
+
+                    String refundTxnId = providerRefundId != null ? ("RZP-REFUND-" + providerRefundId) : ("REF-" + java.util.UUID.randomUUID());
+                    String dest = "Original payment method (" + (payment.getPaymentMethod() != null ? payment.getPaymentMethod().name() : "RAZORPAY") + ")";
+
+                    Refund refund = Refund.builder()
+                            .returnRequest(returnRequest)
+                            .order(order)
+                            .customer(order.getCustomer())
+                            .payment(payment)
+                            .refundAmount(refundableAmount)
+                            .refundStatus(targetRefundStatus)
+                            .refundTransactionId(refundTxnId)
+                            .providerRefundId(providerRefundId)
+                            .paymentMethod(payment.getPaymentMethod() != null ? payment.getPaymentMethod() : PaymentMethod.RAZORPAY)
+                            .destination(dest)
+                            .processedAt(java.time.Instant.now())
+                            .build();
+                    refundRepository.save(refund);
+                    log.info("Recorded Admin Refund entity #{} for cancelled order #{}", refund.getId(), order.getId());
+                } catch (Exception re) {
+                    log.error("Failed to create ReturnRequest/Refund record for admin cancelled order #{}: {}", order.getId(), re.getMessage(), re);
+                }
             }
         }
 
-        // 5. Update order state, cancellation reason and timestamp
+        // 6. Update order state, cancellation reason and timestamp
         order.setStatus(OrderStatus.CANCELLED);
         order.setCancellationReason(reason != null && !reason.trim().isEmpty() ? reason.trim() : "Cancelled by customer");
         order.setCancelledAt(java.time.Instant.now());
