@@ -333,13 +333,17 @@ public class FraudRuleEngine {
 
     private void evaluateSharedDeviceRing(FraudFeatures features, List<RiskFactor> factors) {
         // UserLoginEvent stores coarse (deviceType, operatingSystem, browser) rather than a unique
-        // hardware fingerprint, so require new-account concentration + non-established customer context.
+        // hardware fingerprint: unrelated shoppers on a common browser match. Require new-account
+        // concentration, non-established customer context, and a second signal linking the accounts.
         if (features.isTrustedEstablishedCustomer() || features.sharedDeviceAccountsCount() < 2) {
             return;
         }
         boolean customerIsNewOrFailing = (features.accountAgeHours() != null && features.accountAgeHours() < 72)
                 || features.paymentFailuresLast24Hours() >= 1;
+        boolean corroborated = features.sharedIpAccountsCount() >= 2
+                || features.paymentFailuresLast24Hours() >= 1;
         boolean ringSignals = customerIsNewOrFailing
+                && corroborated
                 && features.sharedDeviceNewAccountsCount() >= 2
                 && features.currentOrderAmount() != null
                 && features.currentOrderAmount().compareTo(new BigDecimal("2000.00")) >= 0;
