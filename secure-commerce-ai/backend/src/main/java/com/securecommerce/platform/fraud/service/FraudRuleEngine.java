@@ -251,7 +251,7 @@ public class FraudRuleEngine {
     }
 
     private void evaluateFirstTimeHighValue(FraudFeatures features, List<RiskFactor> factors) {
-        if (features.historicalOrdersSampleSize() == 0 && features.currentOrderAmount() != null
+        if (features.completedOrdersCount() == 0 && features.currentOrderAmount() != null
                 && features.currentOrderAmount().compareTo(new BigDecimal("15000.00")) >= 0) {
             factors.add(new RiskFactor(
                     "FIRST_TIME_HIGH_VALUE",
@@ -276,7 +276,7 @@ public class FraudRuleEngine {
         }
         boolean highValueOrNew = (features.currentOrderAmount() != null && features.currentOrderAmount().compareTo(new BigDecimal("10000.00")) >= 0)
                 || (features.accountAgeHours() != null && features.accountAgeHours() < 48);
-        if (highValueOrNew && features.historicalOrdersSampleSize() == 0) {
+        if (highValueOrNew && features.completedOrdersCount() == 0) {
             factors.add(new RiskFactor(
                     "DISPOSABLE_EMAIL_HIGH_VALUE_COMBO",
                     20,
@@ -284,7 +284,7 @@ public class FraudRuleEngine {
                     String.format("Disposable domain (@%s) combined with zero completed history and high-value or new-account checkout.", domain),
                     "HIGH",
                     1.0,
-                    String.format("Domain: %s | Prior orders: %d | Amount: ₹%s", domain, features.historicalOrdersSampleSize(), features.currentOrderAmount())
+                    String.format("Domain: %s | Completed orders: %d | Amount: ₹%s", domain, features.completedOrdersCount(), features.currentOrderAmount())
             ));
         }
     }
@@ -379,10 +379,10 @@ public class FraudRuleEngine {
 
     private void evaluateSellerCoordinatedNewBuyers(FraudFeatures features, List<RiskFactor> factors) {
         if (features.sellerNewBuyersLast24Hours() >= 3) {
+            // A matching browser signature is not evidence here: most unrelated shoppers share one.
             boolean corroborated = features.sellerPaymentFailuresLast24Hours() >= 2
                     || features.buyerSellerSharedIp()
                     || features.sharedIpAccountsCount() >= 2
-                    || features.sharedDeviceAccountsCount() >= 2
                     || features.paymentFailuresLast24Hours() >= 1;
             int pts = corroborated ? 50 : 20;
             String severity = corroborated ? "HIGH" : "LOW";

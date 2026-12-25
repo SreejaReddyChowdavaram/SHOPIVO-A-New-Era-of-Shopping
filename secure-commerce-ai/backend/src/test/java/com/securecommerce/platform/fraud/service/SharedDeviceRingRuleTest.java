@@ -36,17 +36,39 @@ class SharedDeviceRingRuleTest {
         assertThat(codes(features(1, 1))).contains("SHARED_DEVICE_RING");
     }
 
+    @Test
+    @DisplayName("Several new buyers on a common browser are not a coordinated attack on the seller")
+    void commonBrowserDoesNotMakeNewBuyersCoordinated() {
+        assertThat(sellerSurgePoints(features(1, 0, 4))).isEqualTo(20);
+    }
+
+    @Test
+    @DisplayName("Several new buyers from the same IP address are a coordinated attack on the seller")
+    void sharedIpMakesNewBuyersCoordinated() {
+        assertThat(sellerSurgePoints(features(2, 0, 4))).isEqualTo(50);
+    }
+
+    private int sellerSurgePoints(FraudFeatures features) {
+        return engine.evaluateRules(features).stream()
+                .filter(f -> f.code().equals("SELLER_COORDINATED_NEW_BUYERS"))
+                .mapToInt(RiskFactor::points).sum();
+    }
+
     private List<String> codes(FraudFeatures features) {
         return engine.evaluateRules(features).stream().map(RiskFactor::code).toList();
     }
 
     /** One-day-old customer ordering for 2,500 while 5 other new accounts use the same kind of browser. */
     private FraudFeatures features(long accountsOnSameIp, long paymentFailures24h) {
+        return features(accountsOnSameIp, paymentFailures24h, 1);
+    }
+
+    private FraudFeatures features(long accountsOnSameIp, long paymentFailures24h, int sellerNewBuyers24h) {
         return new FraudFeatures(
-                1L, "new.customer@gmail.com", 24L, 1, BigDecimal.ZERO, null, 0, null, 1, 1, 1, 0, 0,
+                1L, "new.customer@gmail.com", 24L, 1, BigDecimal.ZERO, null, 0, 0, null, 1, 1, 1, 0, 0,
                 10L, new BigDecimal("2500.00"), 1, 1, null, null, false,
                 1, 1, 0, false, null, null, null, false,
                 0, paymentFailures24h, paymentFailures24h, paymentFailures24h, null,
-                accountsOnSameIp, 1, 6, 6, 2L, 1, 0, false);
+                accountsOnSameIp, 1, 6, 6, 2L, sellerNewBuyers24h, 0, false);
     }
 }

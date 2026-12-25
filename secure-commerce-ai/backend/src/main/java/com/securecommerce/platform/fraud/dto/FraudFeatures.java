@@ -16,6 +16,8 @@ public record FraudFeatures(
         BigDecimal historicalTotalSpend,
         BigDecimal averageOrderValue,
         int historicalOrdersSampleSize,
+        /** Delivered orders only: an order that was merely placed proves nothing about the buyer. */
+        int completedOrdersCount,
         Double historicalStdDev,
         long ordersInLast60Minutes,
         long ordersInLast10Minutes,
@@ -74,7 +76,7 @@ public record FraudFeatures(
     ) {
         this(
                 customerId, customerEmail, accountAgeHours, totalOrdersCount,
-                historicalTotalSpend, averageOrderValue, historicalOrdersSampleSize,
+                historicalTotalSpend, averageOrderValue, historicalOrdersSampleSize, historicalOrdersSampleSize,
                 historicalStdDev, ordersInLast60Minutes, ordersInLast10Minutes,
                 ordersInLast24Hours, cartItemCount, recentProductViewsCount,
                 orderId, currentOrderAmount, totalItemCount, maxSingleItemQuantity,

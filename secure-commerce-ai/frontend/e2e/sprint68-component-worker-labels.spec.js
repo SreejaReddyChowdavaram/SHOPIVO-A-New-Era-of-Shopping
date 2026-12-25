@@ -72,6 +72,7 @@ test.describe('Sprint 68 Active Worker Cancellation, Stale Race & Visual Stabili
     })
     await mockApis(p2)
     await p2.goto('/admin/fraud-network')
+    await expect(p2.getByTestId('layout-mode-badge')).toContainText('Web Worker')
     await p2.evaluate(async () => {
       const labels = ['Users', 'All']
       for (const lbl of labels) {

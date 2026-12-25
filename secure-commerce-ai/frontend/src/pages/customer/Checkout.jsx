@@ -57,20 +57,11 @@ const PAYMENT_METHODS = [
   },
 ]
 
+// Loaded only when someone pays online, so no page has to wait for Razorpay.
 const loadRazorpayScript = () => {
   return new Promise((resolve) => {
     if (window.Razorpay) {
       resolve(true)
-      return
-    }
-    const existing = document.querySelector('script[src*="checkout.razorpay.com"]')
-    if (existing) {
-      existing.addEventListener('load', () => resolve(true))
-      existing.addEventListener('error', () => resolve(false))
-      // If already finished loading before listeners were attached
-      setTimeout(() => {
-        if (window.Razorpay) resolve(true)
-      }, 300)
       return
     }
     const script = document.createElement('script')

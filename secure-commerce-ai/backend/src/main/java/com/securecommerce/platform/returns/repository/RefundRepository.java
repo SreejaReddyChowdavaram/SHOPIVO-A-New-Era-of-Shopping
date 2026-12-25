@@ -10,6 +10,10 @@ import java.util.Optional;
 
 public interface RefundRepository extends JpaRepository<Refund, Long> {
 
+    /** Money returned to the customer: REFUNDED today, SUCCESS on records from older versions. */
+    String FINISHED = "com.securecommerce.platform.returns.entity.RefundStatus.REFUNDED, " +
+            "com.securecommerce.platform.returns.entity.RefundStatus.SUCCESS";
+
     @Query("SELECT ref FROM Refund ref " +
            "JOIN FETCH ref.order o " +
            "JOIN FETCH ref.returnRequest ret " +
@@ -33,7 +37,7 @@ public interface RefundRepository extends JpaRepository<Refund, Long> {
 
     @Query("SELECT COALESCE(SUM(ref.refundAmount), 0.0) FROM Refund ref " +
            "JOIN ref.returnRequest ret " +
-           "WHERE ref.refundStatus = com.securecommerce.platform.returns.entity.RefundStatus.SUCCESS " +
+           "WHERE ref.refundStatus IN (" + FINISHED + ") " +
            "AND ret.orderItem.seller.id = :sellerId " +
            "AND ref.createdAt >= :since")
     java.math.BigDecimal sumRefundedAmountBySellerItem(@Param("sellerId") Long sellerId,
@@ -41,7 +45,7 @@ public interface RefundRepository extends JpaRepository<Refund, Long> {
 
     @Query("SELECT COALESCE(SUM(ref.refundAmount), 0.0) FROM Refund ref " +
            "WHERE ref.customer.id = :customerId " +
-           "AND ref.refundStatus = com.securecommerce.platform.returns.entity.RefundStatus.SUCCESS " +
+           "AND ref.refundStatus IN (" + FINISHED + ") " +
            "AND ref.createdAt >= :start AND ref.createdAt <= :end")
     java.math.BigDecimal sumRefundedAmountByCustomerIdBetween(@Param("customerId") Long customerId,
                                                               @Param("start") java.time.Instant start,
@@ -49,7 +53,7 @@ public interface RefundRepository extends JpaRepository<Refund, Long> {
 
     @Query("SELECT COALESCE(SUM(ref.refundAmount), 0.0) FROM Refund ref " +
            "JOIN ref.returnRequest ret " +
-           "WHERE ref.refundStatus = com.securecommerce.platform.returns.entity.RefundStatus.SUCCESS " +
+           "WHERE ref.refundStatus IN (" + FINISHED + ") " +
            "AND ret.orderItem.seller.id = :sellerId " +
            "AND ref.createdAt >= :start AND ref.createdAt <= :end")
     java.math.BigDecimal sumRefundedAmountBySellerItemBetween(@Param("sellerId") Long sellerId,
@@ -57,7 +61,7 @@ public interface RefundRepository extends JpaRepository<Refund, Long> {
                                                               @Param("end") java.time.Instant end);
 
     @Query("SELECT COALESCE(SUM(ref.refundAmount), 0.0) FROM Refund ref " +
-           "WHERE ref.refundStatus = com.securecommerce.platform.returns.entity.RefundStatus.SUCCESS " +
+           "WHERE ref.refundStatus IN (" + FINISHED + ") " +
            "AND ref.createdAt >= :start AND ref.createdAt <= :end")
     java.math.BigDecimal sumRefundedAmountBetween(@Param("start") java.time.Instant start,
                                                   @Param("end") java.time.Instant end);

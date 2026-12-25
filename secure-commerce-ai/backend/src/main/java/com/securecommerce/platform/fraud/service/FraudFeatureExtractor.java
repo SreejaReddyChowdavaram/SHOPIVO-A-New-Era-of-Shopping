@@ -69,6 +69,9 @@ public class FraudFeatureExtractor {
                 .toList();
 
         int historicalSampleSize = validPriorOrders.size();
+        int completedOrdersCount = (int) validPriorOrders.stream()
+                .filter(o -> o.getStatus() == OrderStatus.DELIVERED)
+                .count();
         long totalOrdersCount = priorOrders.size();
 
         BigDecimal historicalTotalSpend = BigDecimal.ZERO;
@@ -353,6 +356,7 @@ public class FraudFeatureExtractor {
                 historicalTotalSpend,
                 averageOrderValue,
                 historicalSampleSize,
+                completedOrdersCount,
                 historicalStdDev,
                 ordersInLast60Minutes,
                 ordersInLast10Minutes,

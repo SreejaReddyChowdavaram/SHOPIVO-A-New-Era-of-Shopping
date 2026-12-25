@@ -29,6 +29,7 @@ import { useState } from 'react'
 import { useSelector, useDispatch } from 'react-redux'
 import { selectCurrentUser, logout } from '@/store/authSlice'
 import { ROUTES } from '@/constants/routes'
+import { useSidebar } from '@/hooks/useSidebar'
 import Navbar from '@/components/common/Navbar'
 import Sidebar from '@/components/common/Sidebar'
 import BrandLogo from '@/components/common/BrandLogo'
@@ -119,14 +120,14 @@ const SidebarExpandIcon = ({ size = 18, className = '' }) => (
 )
 
 // ─── Logo & Sidebar Toggle ────────────────────────────────────
-const Logo = ({ isSidebarCollapsed, onToggleSidebar }) => (
+const Logo = ({ isSidebarCollapsed, isDrawer, onToggleSidebar }) => (
   <div
-    className={`app-sidebar-brand-header ${isSidebarCollapsed ? 'is-collapsed' : ''}`}
+    className={`app-sidebar-brand-header ${isSidebarCollapsed || isDrawer ? 'is-collapsed' : ''}`}
     style={{
-      width: isSidebarCollapsed ? '74px' : '280px',
+      width: isSidebarCollapsed || isDrawer ? '74px' : '280px',
     }}
   >
-    {!isSidebarCollapsed && (
+    {!isSidebarCollapsed && !isDrawer && (
       <div className="app-brand-logo-container">
         <BrandLogo
           size="md"
@@ -146,8 +147,8 @@ const Logo = ({ isSidebarCollapsed, onToggleSidebar }) => (
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
-        width: '32px',
-        height: '32px',
+        width: isDrawer ? '44px' : '32px',
+        height: isDrawer ? '44px' : '32px',
         borderRadius: 'var(--radius-md)',
         border: '1px solid var(--color-sidebar-border, var(--color-border))',
         backgroundColor: 'var(--color-sidebar-hover-bg, var(--color-surface))',
@@ -155,9 +156,10 @@ const Logo = ({ isSidebarCollapsed, onToggleSidebar }) => (
         cursor: 'pointer',
         transition: 'all 0.15s ease',
         flexShrink: 0,
-        margin: isSidebarCollapsed ? '0 auto' : undefined,
+        margin: isSidebarCollapsed || isDrawer ? '0 auto' : undefined,
       }}
       title={isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+      aria-expanded={!isSidebarCollapsed}
       aria-label={isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
     >
       {isSidebarCollapsed ? <SidebarExpandIcon size={18} /> : <SidebarCollapseIcon size={18} />}
@@ -201,7 +203,7 @@ const AdminActions = ({ user, onLogout }) => {
           }}>
             {user?.name?.charAt(0).toUpperCase() || 'A'}
           </div>
-          <span style={{ fontSize: '0.875rem', fontWeight: '500' }}>{user?.name || 'Admin'}</span>
+          <span className="app-user-name" style={{ fontSize: '0.875rem', fontWeight: '500' }}>{user?.name || 'Admin'}</span>
           <ChevronDown size={14} />
         </button>
 
@@ -256,23 +258,7 @@ const AdminLayout = () => {
   const dispatch = useDispatch()
   const navigate = useNavigate()
 
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
-    try {
-      return localStorage.getItem('sc_admin_sidebar_collapsed') === 'true'
-    } catch {
-      return false
-    }
-  })
-
-  const handleSidebarToggle = () => {
-    setIsSidebarCollapsed((prev) => {
-      const next = !prev
-      try {
-        localStorage.setItem('sc_admin_sidebar_collapsed', String(next))
-      } catch {}
-      return next
-    })
-  }
+  const sidebar = useSidebar('sc_admin_sidebar_collapsed')
 
   const handleLogout = () => {
     dispatch(logout())
@@ -283,15 +269,15 @@ const AdminLayout = () => {
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--color-bg)' }}>
       <Navbar
         flush
-        logo={<Logo isSidebarCollapsed={isSidebarCollapsed} onToggleSidebar={handleSidebarToggle} />}
+        logo={<Logo isSidebarCollapsed={sidebar.isCollapsed} isDrawer={sidebar.isDrawer} onToggleSidebar={sidebar.toggle} />}
         actions={<AdminActions user={user} onLogout={handleLogout} />}
       />
 
       <div style={{ display: 'flex', flex: 1 }}>
-        <Sidebar navItems={ADMIN_NAV} width={280} isCollapsed={isSidebarCollapsed} />
+        <Sidebar navItems={ADMIN_NAV} width={280} isCollapsed={sidebar.isCollapsed} isDrawer={sidebar.isDrawer} onClose={sidebar.close} />
 
         <main className="fade-in" style={{
-          flex: 1, padding: '2rem', overflowY: 'auto',
+          flex: 1, padding: sidebar.isDrawer ? '1rem' : '2rem', overflowY: 'auto',
           minHeight: 'calc(100vh - 64px)',
           minWidth: 0,
           transition: 'width 0.2s ease, margin 0.2s ease',

@@ -1547,8 +1547,15 @@ div[role="dialog"] > div:not(.modal-overlay):not(.modal-backdrop) {
     gap: 0.75rem !important;
     justify-content: flex-start !important;
   }
-  .customer-sidebar-brand-toggle {
+  /* Customer header only: admin and seller open their menu with this button */
+  .customer-sidebar-brand-header .customer-sidebar-brand-toggle {
     display: none !important;
+  }
+  .app-sidebar-backdrop {
+    position: fixed;
+    inset: 64px 0 0;
+    z-index: 98;
+    background: rgba(0, 0, 0, 0.45);
   }
   .customer-global-sidebar {
     display: none !important;
@@ -1630,7 +1637,8 @@ div[role="dialog"] > div:not(.modal-overlay):not(.modal-backdrop) {
   .customer-main-viewport {
     padding: 1rem 0.75rem !important;
   }
-  .dashboard-hero-watermark {
+  .dashboard-hero-watermark,
+  .app-user-name {
     display: none !important;
   }
 }

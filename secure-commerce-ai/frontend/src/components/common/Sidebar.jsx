@@ -12,6 +12,8 @@
  *     { group: 'Catalog', items: [{ label, icon, path }, ...] }
  *
  *   width       → Optional number, default 260 (pixels)
+ *   isDrawer    → Phones/tablets: shown over the page, and only while not collapsed
+ *   onClose     → Closes the drawer
  *
  * ACTIVE STATE:
  *   Uses NavLink from React Router. When the current URL matches `path`,
@@ -176,7 +178,7 @@ const SidebarGroup = ({ group, allPaths = [], isCollapsed = false }) => (
   </div>
 )
 
-const Sidebar = ({ title, navItems = [], width = 260, isCollapsed = false }) => {
+const Sidebar = ({ title, navItems = [], width = 260, isCollapsed = false, isDrawer = false, onClose }) => {
   const isGrouped = navItems.length > 0 && navItems[0].group !== undefined
 
   const allPaths = useMemo(() => {
@@ -188,9 +190,11 @@ const Sidebar = ({ title, navItems = [], width = 260, isCollapsed = false }) => 
     })
   }, [navItems])
 
+  if (isDrawer && isCollapsed) return null
+
   const effectiveWidth = isCollapsed ? 74 : width
 
-  return (
+  const menu = (
     <aside
       className={`app-sidebar ${isCollapsed ? 'is-collapsed' : ''}`}
       style={{
@@ -204,13 +208,14 @@ const Sidebar = ({ title, navItems = [], width = 260, isCollapsed = false }) => 
         display: 'flex',
         flexDirection: 'column',
         padding: isCollapsed ? '0.75rem 0.35rem' : '1rem 0.75rem',
-        position: 'sticky',
+        position: isDrawer ? 'fixed' : 'sticky',
         top: '64px',   // Stick just below the navbar
+        ...(isDrawer && { left: 0, zIndex: 99 }),
         transition: 'width 0.2s cubic-bezier(0.4, 0, 0.2, 1), min-width 0.2s cubic-bezier(0.4, 0, 0.2, 1), padding 0.2s ease',
       }}
       aria-label={title || 'Sidebar navigation'}
     >
-      <nav style={{ flex: 1 }}>
+      <nav style={{ flex: 1 }} onClick={isDrawer ? onClose : undefined}>
         {isGrouped
           ? navItems.map((group, i) => (
               <SidebarGroup key={i} group={group} allPaths={allPaths} isCollapsed={isCollapsed} />
@@ -221,6 +226,15 @@ const Sidebar = ({ title, navItems = [], width = 260, isCollapsed = false }) => 
         }
       </nav>
     </aside>
+  )
+
+  if (!isDrawer) return menu
+
+  return (
+    <>
+      <div className="app-sidebar-backdrop" onClick={onClose} aria-hidden="true" />
+      {menu}
+    </>
   )
 }
 
